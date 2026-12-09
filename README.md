@@ -22,6 +22,7 @@ docker compose up --build      # then open http://localhost:8080 and pick a demo
 ## Contents
 
 - [What it is](#what-it-is)
+- [Why it matters](#why-it-matters)
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Evaluating the model without fooling yourself](#evaluating-the-model-without-fooling-yourself)
@@ -72,6 +73,35 @@ ones the model flagged, and how each one actually ended. That turns "the model h
 
 ---
 
+## Why it matters
+
+Numbers from the full dataset, each served by an endpoint and drawn on the Overview and Regions pages.
+
+**A late order costs reviews** (`GET /api/v1/kpi/lateness-impact`). Delivered orders with a review:
+
+| Delivered | Orders | Avg review | 1–2★ reviews |
+|---|---|---|---|
+| On time | 89,443 | 4.29 | 9.3% |
+| 1–3 days late | 1,852 | 3.29 | 32.2% |
+| 4–7 days late | 1,748 | 2.11 | 67.6% |
+| 8+ days late | 2,781 | 1.70 | 79.4% |
+
+Late orders may differ in other ways too, so read this as an association, not a cause.
+
+**Most of the lost time is in carrier transit** (`GET /api/v1/kpi/delay-attribution`). Late orders
+spent 27.9 days with the carrier against 8.0 for on-time ones; seller handling was 5.6 days against
+2.7. Orders the seller handed over after its shipping deadline (9.1% of orders) were late 20.8% of
+the time against 5.4%, and make up 27.8% of late orders: a seller SLA that is known days before the
+promised date. The other 72% of late orders were handed over on time, which points at the carrier and
+the lane (`GET /api/v1/kpi/lanes`).
+
+**The promise is padded** (`GET /api/v1/kpi/promise`). Before August 2018, orders were promised in
+24.3 days on average and arrived in 12.9; 80.9% arrived a week or more early. In August 2018 the
+promise dropped to 15.2 days, the same shift that breaks the model that month (see
+[Month by month](#month-by-month)).
+
+---
+
 ## Quick start
 
 Requirements: Docker with Compose v2.
@@ -111,17 +141,24 @@ docker compose down -v
 docker compose up --build
 ```
 
+**Upgrading from 1.0.** Version 1.1 adds a column (`shipping_limit_ts`). The migration runs on start,
+but an existing database is not reloaded, so the column stays empty until you reload the data once:
+
+```bash
+docker compose exec api python -m etl.run
+```
+
 ---
 
 ## Features
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Headline KPIs for any purchase-date range, weekly on-time trend, the categories most often late, the hardest destination states, and a summary of the model |
+| **Overview** | Headline KPIs for any purchase-date range, weekly on-time trend, what lateness costs in review scores, where late orders lose time (seller handling or carrier transit), promised vs actual delivery time, the categories most often late, the hardest destination states, and a summary of the model |
 | **At-risk queue** | The backtest: choose a morning after the training cutoff and see the in-transit queue, the flagged orders, and precision, recall and lift against the real outcomes |
 | **Orders** | All 99k orders with filters for status, destination state, outcome, date range and order ID; sort by date, risk or delay; CSV export for analysts |
-| **Sellers** | A scorecard sortable by late rate, average delay, volume and freight, with a minimum-volume filter, plus a page per seller with a monthly trend and their orders |
-| **Regions** | A tile map of the 27 states coloured by on-time rate, next to a sortable table with delivery time, freight and distance |
+| **Sellers** | A scorecard sortable by late rate, average delay, volume, freight and the share of orders handed to the carrier by the seller's deadline, with a minimum-volume filter, plus a page per seller with a monthly trend and their orders |
+| **Regions** | A tile map of the 27 states coloured by on-time rate, a sortable table with delivery time, freight and distance, and the slowest seller-state to customer-state lanes by carrier transit time |
 | **Model** | The model card: metrics against baselines, month-by-month quality, permutation feature importance, and a what-if form that scores a hypothetical order |
 
 Every order opens a detail drawer that shows the outcome, the risk score, and the exact
@@ -299,7 +336,7 @@ uvicorn app.main:app ...
 | Group | Columns |
 |---|---|
 | Identity | `order_id` (PK), `order_status`, `customer_id`, `customer_state`, `seller_id`, `seller_state`, `category` |
-| Timeline | `purchase_ts`, `approved_ts`, `carrier_ts`, `delivered_ts`, `estimated_delivery` |
+| Timeline | `purchase_ts`, `approved_ts`, `carrier_ts`, `delivered_ts`, `estimated_delivery`, `shipping_limit_ts` |
 | Order | `n_items`, `n_sellers`, `price`, `freight_value`, `weight_g`, `distance_km`, `review_score` |
 | Outcome (NULL until delivered) | `delay_days`, `is_late` |
 | Features known at purchase | `promised_days`, `purchase_dow`, `seller_prior_orders`, `seller_prior_late_rate`, `network_late_rate_14d`, `network_orders_7d`, `promise_gap_7d` |
@@ -329,6 +366,11 @@ Alembic (`backend/alembic/versions/`).
 | Precision (backtest) | Share of flagged orders that turned out late (never-delivered orders count as late) |
 | Recall (backtest) | Share of the queue's late orders that were flagged |
 | Lift | Precision ÷ late rate of the whole queue |
+| Shipping limit | The seller's deadline to hand the order to the carrier; for an order with several items, the earliest one |
+| Stages | Approval (purchase → payment approved), seller handling (approved → handed to the carrier), carrier transit (handed over → delivered). A stage whose recorded timestamps run backwards is left out of the averages |
+| Shipped by limit | Share of a seller's orders handed to the carrier on or before the shipping limit |
+| Lane | Seller state → customer state; lanes with fewer than 50 delivered orders are hidden |
+| Early by a week | Delivered 7 or more days before the promised date (`delay_days <= -7`) |
 | PR-AUC | Area under the precision–recall curve; for a random model it equals the base rate |
 
 ---
@@ -350,6 +392,10 @@ Interactive documentation is served at `/docs` (Swagger UI) and `/redoc`. All en
 | GET | `/api/v1/kpi/trend` | viewer | `start`, `end`, `granularity` = `week` \| `month` |
 | GET | `/api/v1/kpi/categories` | viewer | `start`, `end`, `limit` |
 | GET | `/api/v1/kpi/regions` | viewer | `start`, `end` |
+| GET | `/api/v1/kpi/lateness-impact` | viewer | `start`, `end` |
+| GET | `/api/v1/kpi/delay-attribution` | viewer | `start`, `end` |
+| GET | `/api/v1/kpi/lanes` | viewer | `start`, `end`, `min_orders`, `limit` |
+| GET | `/api/v1/kpi/promise` | viewer | `start`, `end`, `granularity` = `week` \| `month` |
 | GET | `/api/v1/shipments` | viewer | `status`, `customer_state`, `seller_id`, `category`, `is_late`, `start`, `end`, `search`, `sort`, `order`, `page`, `page_size` |
 | GET | `/api/v1/shipments/export` | analyst | same filters; streams CSV |
 | GET | `/api/v1/shipments/{order_id}` | viewer | |
@@ -565,6 +611,11 @@ visual design but replaces almost everything underneath. The full list is in
   carrier capacity) would be needed.
 - **Order grain.** Seller and category come from an order's first item; 1.3% of orders have several
   sellers.
+- **Out-of-order timestamps.** A few orders were recorded as handed to the carrier before they were
+  bought or after they were delivered. The ETL logs how many and keeps them as recorded; the stage
+  averages leave those stages out.
+- **The last weeks look fast.** Orders still undelivered when the dataset ends (October 2018) are
+  missing, so actual delivery times for the final weeks are biased low.
 - **Rate limiting is per process** (in memory), so the API runs a single worker. A Redis storage
   backend would allow scaling out.
 - **Tokens live in `sessionStorage`.** A hardened deployment would keep the refresh token in an
