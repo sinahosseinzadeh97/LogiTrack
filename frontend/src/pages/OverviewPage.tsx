@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useCategories, useKPISummary, useLatenessImpact, useModelCard, useRegions, useTrend } from '@/api/queries'
-import type { DateRange, LatenessImpactRow } from '@/api/types'
+import {
+  useCategories, useDelayAttribution, useKPISummary, useLatenessImpact, useModelCard, useRegions, useTrend,
+} from '@/api/queries'
+import type { DateRange, HandoffRow, LatenessImpactRow } from '@/api/types'
 import { CategoryChart } from '@/components/charts/CategoryChart'
 import { LatenessImpactChart } from '@/components/charts/LatenessImpactChart'
+import { StageBreakdownChart } from '@/components/charts/StageBreakdownChart'
 import { TrendChart } from '@/components/charts/TrendChart'
 import { DateRangePicker } from '@/components/filters/DateRangePicker'
 import { KPICard } from '@/components/shared/KPICard'
@@ -43,6 +46,23 @@ function reviewGap(rows: LatenessImpactRow[]): string | undefined {
   return `Late orders average ${lateAvg.toFixed(2)}★ against ${onTime.avg_review.toFixed(2)}★ on time`
 }
 
+/** One line on late seller handoffs: how common, how much riskier, what share of late orders. */
+function HandoffNote({ rows }: { rows: HandoffRow[] }) {
+  const byLimit = rows.find((r) => r.handoff === 'by_limit')
+  const after = rows.find((r) => r.handoff === 'after_limit')
+  if (!byLimit || !after) return null
+  const share = after.orders / (after.orders + byLimit.orders)
+  return (
+    <div className="callout">
+      {pct(share)} of orders reached the carrier after the seller's shipping deadline. They were late{' '}
+      <strong className="font-mono">{pct(after.late_rate)}</strong> of the time against{' '}
+      <span className="font-mono">{pct(byLimit.late_rate)}</span>, and make up{' '}
+      <strong className="font-mono">{pct(after.share_of_late)}</strong> of late orders. The rest were late after an
+      on-time handoff, in carrier transit.
+    </div>
+  )
+}
+
 export default function OverviewPage() {
   const [range, setRange] = useState<DateRange>({})
   const kpi = useKPISummary(range)
@@ -50,6 +70,7 @@ export default function OverviewPage() {
   const categories = useCategories(range)
   const regions = useRegions(range)
   const impact = useLatenessImpact(range)
+  const attribution = useDelayAttribution(range)
   const k = kpi.data
   const lateRate = k && k.delivered ? k.late / k.delivered : 0
   const worstRegions = [...(regions.data ?? [])]
@@ -91,6 +112,12 @@ export default function OverviewPage() {
         <Section title="What lateness costs" subtitle={(impact.data && reviewGap(impact.data)) ?? 'Review score by days past the promise'}>
           <QueryState isLoading={impact.isLoading} error={impact.error} isEmpty={!impact.data?.length} loading={<SkeletonChart />}>
             <LatenessImpactChart data={impact.data ?? []} />
+          </QueryState>
+        </Section>
+        <Section title="Where late orders lose time" subtitle="Mean days per stage, delivered orders">
+          <QueryState isLoading={attribution.isLoading} error={attribution.error} isEmpty={!attribution.data?.stages.length} loading={<SkeletonChart />}>
+            <StageBreakdownChart data={attribution.data?.stages ?? []} />
+            <HandoffNote rows={attribution.data?.handoff ?? []} />
           </QueryState>
         </Section>
       </div>

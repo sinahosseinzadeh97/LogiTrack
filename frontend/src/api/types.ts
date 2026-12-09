@@ -51,6 +51,36 @@ export interface LatenessImpactRow {
   goods_value: number
 }
 
+export interface StageRow {
+  outcome: 'on_time' | 'late'
+  orders: number
+  approval_days: number | null
+  handling_days: number | null
+  transit_days: number | null
+}
+
+export interface HandoffRow {
+  handoff: 'by_limit' | 'after_limit'
+  orders: number
+  late: number
+  late_rate: number | null
+  share_of_late: number | null
+}
+
+export interface DelayAttribution {
+  stages: StageRow[]
+  handoff: HandoffRow[]
+}
+
+export interface LaneRow {
+  seller_state: string
+  customer_state: string
+  orders: number
+  late_rate: number | null
+  transit_p50_days: number | null
+  transit_p90_days: number | null
+}
+
 export interface SellerRow {
   seller_id: string
   seller_state: string | null
@@ -59,6 +89,7 @@ export interface SellerRow {
   late_rate: number | null
   avg_delay_days_late: number | null
   avg_freight: number | null
+  sla_rate: number | null
 }
 
 export interface Page<T> {
@@ -72,7 +103,7 @@ export interface SellerDetail extends SellerRow {
   trend: TrendPoint[]
 }
 
-export type SellerSort = 'orders' | 'late_rate' | 'avg_delay_days_late' | 'avg_freight'
+export type SellerSort = 'orders' | 'late_rate' | 'avg_delay_days_late' | 'avg_freight' | 'sla_rate'
 
 export interface SellerQuery {
   sort: SellerSort

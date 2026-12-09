@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useRegions } from '@/api/queries'
+import { useLanes, useRegions } from '@/api/queries'
 import type { DateRange, RegionRow } from '@/api/types'
 import { DateRangePicker } from '@/components/filters/DateRangePicker'
 import { QueryState } from '@/components/shared/QueryState'
 import { Section } from '@/components/shared/Section'
 import { STATE_TILES } from '@/lib/brazil'
-import { brl, count, days, pctPoints } from '@/lib/format'
+import { brl, count, days, pct, pctPoints } from '@/lib/format'
 
 /** Green at 97%+ on time, red at 80% or less, interpolated in between. */
 function tileColor(onTime: number | null): string {
@@ -42,6 +42,7 @@ export default function RegionsPage() {
   const [range, setRange] = useState<DateRange>({})
   const [selected, setSelected] = useState<string>()
   const regions = useRegions(range)
+  const lanes = useLanes(range)
   const rows = [...(regions.data ?? [])].sort((a, b) => (a.on_time_rate ?? 0) - (b.on_time_rate ?? 0))
 
   return (
@@ -74,6 +75,27 @@ export default function RegionsPage() {
           </Section>
         </div>
       </QueryState>
+
+      <Section title="Slowest lanes" subtitle="Seller state → customer state, 50+ delivered orders, by carrier transit time (handoff to doorstep)">
+        <QueryState isLoading={lanes.isLoading} error={lanes.error} isEmpty={!lanes.data?.length}>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead><tr><th>Lane</th><th>Orders</th><th>Late rate</th><th>Transit, median</th><th>Transit, 90th pct</th></tr></thead>
+              <tbody>
+                {lanes.data?.map((l) => (
+                  <tr key={`${l.seller_state}-${l.customer_state}`} style={{ cursor: 'default' }}>
+                    <td><span className="badge badge-gray">{l.seller_state}</span> → <span className="badge badge-gray">{l.customer_state}</span></td>
+                    <td className="font-mono">{count(l.orders)}</td>
+                    <td className="font-mono">{pct(l.late_rate)}</td>
+                    <td className="font-mono">{days(l.transit_p50_days)}</td>
+                    <td className="font-mono">{days(l.transit_p90_days)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </QueryState>
+      </Section>
     </div>
   )
 }

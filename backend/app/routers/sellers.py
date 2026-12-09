@@ -20,9 +20,12 @@ SELLER_STATS = """
     COUNT(is_late) AS delivered,
     ROUND(AVG(is_late::int), 4)::float AS late_rate,
     ROUND(AVG(delay_days) FILTER (WHERE is_late), 2)::float AS avg_delay_days_late,
-    ROUND(AVG(freight_value), 2)::float AS avg_freight
+    ROUND(AVG(freight_value), 2)::float AS avg_freight,
+    ROUND(AVG((carrier_ts <= shipping_limit_ts)::int)
+          FILTER (WHERE carrier_ts >= purchase_ts AND shipping_limit_ts IS NOT NULL), 4)::float
+      AS sla_rate
 """
-SortKey = Literal["orders", "late_rate", "avg_delay_days_late", "avg_freight"]
+SortKey = Literal["orders", "late_rate", "avg_delay_days_late", "avg_freight", "sla_rate"]
 
 
 @router.get("", response_model=SellerPage)

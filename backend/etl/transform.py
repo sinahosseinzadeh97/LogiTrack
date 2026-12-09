@@ -40,16 +40,32 @@ def _items_per_order(items: pd.DataFrame, products: pd.DataFrame) -> pd.DataFram
     """Totals across all items; seller and category come from the first item."""
     items = items.merge(
         products[["product_id", "category", "product_weight_g"]], on="product_id", how="left"
-    )
+    ).assign(shipping_limit_ts=lambda d: pd.to_datetime(d["shipping_limit_date"], errors="coerce"))
     totals = items.groupby("order_id").agg(
         n_items=("order_item_id", "size"),
         n_sellers=("seller_id", "nunique"),
         price=("price", "sum"),
         freight_value=("freight_value", "sum"),
         weight_g=("product_weight_g", lambda w: w.sum(min_count=1)),
+        # The seller must hand the order to the carrier by the earliest item's limit.
+        shipping_limit_ts=("shipping_limit_ts", "min"),
     )
     first = items.sort_values("order_item_id").drop_duplicates("order_id").set_index("order_id")
     return totals.join(first[["seller_id", "category"]])
+
+
+def timeline_issues(orders: pd.DataFrame) -> dict[str, int]:
+    """Count orders whose event timestamps are out of order.
+
+    They are kept as recorded; the API skips any stage with a negative duration.
+    """
+    purchase, approved = orders["purchase_ts"], orders["approved_ts"]
+    carrier, delivered = orders["carrier_ts"], orders["delivered_ts"]
+    return {
+        "carrier_before_purchase": int((carrier < purchase).sum()),
+        "carrier_before_approval": int((carrier < approved).sum()),
+        "delivered_before_carrier": int((delivered < carrier).sum()),
+    }
 
 
 def build_orders(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -69,6 +85,9 @@ def build_orders(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     if no_purchase.any():
         logger.warning("dropping %d orders without a purchase timestamp", no_purchase.sum())
         orders = orders[~no_purchase]
+    issues = {name: n for name, n in timeline_issues(orders).items() if n}
+    if issues:
+        logger.warning("orders with out-of-order timestamps (kept as recorded): %s", issues)
 
     products = raw["olist_products_dataset"].merge(
         raw["product_category_name_translation"], on="product_category_name", how="left"

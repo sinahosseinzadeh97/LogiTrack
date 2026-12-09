@@ -13,6 +13,7 @@ const COLUMNS: { key: SellerSort; label: string }[] = [
   { key: 'late_rate', label: 'Late rate' },
   { key: 'avg_delay_days_late', label: 'Late by' },
   { key: 'avg_freight', label: 'Avg freight' },
+  { key: 'sla_rate', label: 'Shipped by limit' },
 ]
 const MIN_ORDERS = [20, 50, 100, 500]
 
@@ -36,7 +37,7 @@ export default function SellersPage() {
 
   return (
     <div className="page">
-      <Section title="Seller scorecard" subtitle="Late rate is computed over delivered orders only." actions={minOrdersPicker}>
+      <Section title="Seller scorecard" subtitle="Late rate is over delivered orders. Shipped by limit: share handed to the carrier by the seller's deadline." actions={minOrdersPicker}>
         <QueryState isLoading={sellers.isLoading} error={sellers.error} isEmpty={!sellers.data?.items.length}>
           <div style={{ overflowX: 'auto' }}>
             <table className="data-table">
@@ -64,6 +65,7 @@ export default function SellersPage() {
                     <td className="font-mono" style={{ color: (s.late_rate ?? 0) > 0.15 ? 'var(--danger)' : undefined }}>{pct(s.late_rate)}</td>
                     <td className="font-mono">{days(s.avg_delay_days_late)}</td>
                     <td className="font-mono">{brl(s.avg_freight)}</td>
+                    <td className="font-mono" style={{ color: (s.sla_rate ?? 1) < 0.85 ? 'var(--warn)' : undefined }}>{pct(s.sla_rate)}</td>
                   </tr>
                 ))}
               </tbody>

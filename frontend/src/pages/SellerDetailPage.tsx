@@ -35,6 +35,8 @@ export default function SellerDetailPage() {
             hint={s ? `over ${s.delivered} delivered orders` : undefined} />
           <KPICard loading={seller.isLoading} title="Late by, on average" value={s?.avg_delay_days_late} suffix=" d" tone="warn" />
           <KPICard loading={seller.isLoading} title="Avg freight" value={s?.avg_freight} prefix="R$ " decimals={2} tone="green" />
+          <KPICard loading={seller.isLoading} title="Shipped by the limit" value={s?.sla_rate == null ? null : s.sla_rate * 100} suffix="%" tone="blue"
+            hint="Handed to the carrier by the seller's shipping deadline" />
         </div>
 
         <Section title="On-time rate by month">

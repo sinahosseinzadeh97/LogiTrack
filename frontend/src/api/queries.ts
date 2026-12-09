@@ -1,7 +1,8 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import apiClient from './client'
 import type {
-  Backtest, BacktestWindow, CategoryRow, DateRange, KPISummary, LatenessImpactRow, ModelCard, Page, PredictInput,
+  Backtest, BacktestWindow, CategoryRow, DateRange, DelayAttribution, KPISummary, LaneRow, LatenessImpactRow,
+  ModelCard, Page, PredictInput,
   Prediction, RegionRow, SellerDetail, SellerQuery, SellerRow, Shipment, ShipmentDetail,
   ShipmentQuery, TrendPoint,
 } from './types'
@@ -34,6 +35,16 @@ export const useLatenessImpact = (range: DateRange) =>
     queryFn: () => get<LatenessImpactRow[]>('/api/v1/kpi/lateness-impact', range),
     ...STATIC,
   })
+
+export const useDelayAttribution = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'delay-attribution', range],
+    queryFn: () => get<DelayAttribution>('/api/v1/kpi/delay-attribution', range),
+    ...STATIC,
+  })
+
+export const useLanes = (range: DateRange) =>
+  useQuery({ queryKey: ['kpi', 'lanes', range], queryFn: () => get<LaneRow[]>('/api/v1/kpi/lanes', range), ...STATIC })
 
 export const useSellers = (query: SellerQuery) =>
   useQuery({

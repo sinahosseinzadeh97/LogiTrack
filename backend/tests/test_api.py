@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
 from httpx import AsyncClient
@@ -149,6 +150,78 @@ async def test_lateness_impact_matches_a_pandas_recount(
         assert row["low_review_share"] == pytest.approx(want["low_review_share"], abs=0.00005)
         assert row["goods_value"] == pytest.approx(want["goods_value"], abs=0.01)
 
+
+def _days_between(later: pd.Series, earlier: pd.Series) -> pd.Series:
+    return (later - earlier).dt.total_seconds() / 86_400
+
+
+async def test_delay_attribution_matches_a_pandas_recount(
+    client: AsyncClient, database: pd.DataFrame
+) -> None:
+    headers = await auth_headers(client, "viewer")
+    got = (await client.get("/api/v1/kpi/delay-attribution", headers=headers)).json()
+    d = database[database["is_late"].notna()]
+
+    stages = {row["outcome"]: row for row in got["stages"]}
+    assert list(stages) == ["on_time", "late"]
+    outcome = pd.Series(np.where(d["is_late"].astype(bool), "late", "on_time"), index=d.index)
+    for name, g in d.groupby(outcome):
+        handling = _days_between(g["carrier_ts"], g["approved_ts"])
+        transit = _days_between(g["delivered_ts"], g["carrier_ts"])
+        valid_transit = (g["delivered_ts"] >= g["carrier_ts"]) & (
+            g["carrier_ts"] >= g["purchase_ts"]
+        )
+        assert stages[name]["orders"] == len(g)
+        assert stages[name]["handling_days"] == pytest.approx(
+            handling[handling >= 0].mean(), abs=0.005
+        )
+        assert stages[name]["transit_days"] == pytest.approx(
+            transit[valid_transit].mean(), abs=0.005
+        )
+
+    h = d[(d["carrier_ts"] >= d["purchase_ts"]) & d["shipping_limit_ts"].notna()]
+    after = h["carrier_ts"] > h["shipping_limit_ts"]
+    handoff = {row["handoff"]: row for row in got["handoff"]}
+    assert list(handoff) == ["by_limit", "after_limit"]
+    for name, part in (("by_limit", h[~after]), ("after_limit", h[after])):
+        assert handoff[name]["orders"] == len(part)
+        assert handoff[name]["late"] == int(part["is_late"].sum())
+        assert handoff[name]["share_of_late"] == pytest.approx(
+            part["is_late"].sum() / h["is_late"].sum(), abs=0.00005
+        )
+    # The factory ties a late handoff to a longer trip, so those orders are late more often.
+    assert handoff["after_limit"]["late_rate"] > handoff["by_limit"]["late_rate"]
+
+
+async def test_lanes_match_a_pandas_recount(client: AsyncClient, database: pd.DataFrame) -> None:
+    headers = await auth_headers(client, "viewer")
+    got = (await client.get("/api/v1/kpi/lanes?min_orders=1&limit=100", headers=headers)).json()
+
+    d = database[database["is_late"].notna()]
+    d = d[(d["delivered_ts"] >= d["carrier_ts"]) & (d["carrier_ts"] >= d["purchase_ts"])]
+    expected = (
+        d.assign(transit=_days_between(d["delivered_ts"], d["carrier_ts"]))
+        .groupby(["seller_state", "customer_state"])
+        .agg(
+            orders=("order_id", "size"),
+            late_rate=("is_late", "mean"),
+            p50=("transit", lambda t: t.quantile(0.5)),  # linear, like PERCENTILE_CONT
+            p90=("transit", lambda t: t.quantile(0.9)),
+        )
+    )
+    assert len(got) == len(expected)
+    p90s = [row["transit_p90_days"] for row in got]
+    assert p90s == sorted(p90s, reverse=True)
+    for row in got:
+        want = expected.loc[(row["seller_state"], row["customer_state"])]
+        assert row["orders"] == want["orders"]
+        assert row["late_rate"] == pytest.approx(want["late_rate"], abs=0.00005)
+        assert row["transit_p50_days"] == pytest.approx(want["p50"], abs=0.051)
+        assert row["transit_p90_days"] == pytest.approx(want["p90"], abs=0.051)
+
+    top = (await client.get("/api/v1/kpi/lanes?limit=3", headers=headers)).json()
+    assert len(top) == 3 and all(row["orders"] >= 50 for row in top)
+
     empty = await client.get("/api/v1/kpi/lateness-impact?start=2030-01-01", headers=headers)
     assert empty.status_code == 200 and empty.json() == []
 
@@ -185,6 +258,23 @@ async def test_seller_scorecard_and_detail(client: AsyncClient) -> None:
     detail = (await client.get(f"/api/v1/sellers/{seller_id}", headers=headers)).json()
     assert detail["orders"] == orders[0] and detail["trend"]
     assert (await client.get("/api/v1/sellers/missing", headers=headers)).status_code == 404
+
+
+async def test_seller_sla_rate_matches_a_pandas_recount(
+    client: AsyncClient, database: pd.DataFrame
+) -> None:
+    headers = await auth_headers(client, "viewer")
+    page = (
+        await client.get("/api/v1/sellers?sort=sla_rate&order=asc&page_size=100", headers=headers)
+    ).json()
+
+    d = database[(database["carrier_ts"] >= database["purchase_ts"])]
+    d = d[d["shipping_limit_ts"].notna()]
+    expected = (d["carrier_ts"] <= d["shipping_limit_ts"]).groupby(d["seller_id"]).mean()
+    rates = [s["sla_rate"] for s in page["items"]]
+    assert rates == sorted(rates) and len(rates) == 8
+    for seller in page["items"]:
+        assert seller["sla_rate"] == pytest.approx(expected[seller["seller_id"]], abs=0.00005)
 
 
 # --------------------------------------------------------------------------- alerts & model
