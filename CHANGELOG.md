@@ -36,10 +36,11 @@ the promise is".
 ### Upgrading
 
 The migration runs on start, but `etl.run --if-empty` does not reload a database that already has
-data, so the new column stays empty. Reload once:
+data, so the new column stays empty. Reload once; the second command re-scores the reloaded orders
+with the saved model:
 
 ```bash
-docker compose exec api python -m etl.run
+docker compose exec api sh -c "python -m etl.run && python -m ml.train --if-missing"
 ```
 
 ## 1.0.0 — 2026-10-18

@@ -142,10 +142,11 @@ docker compose up --build
 ```
 
 **Upgrading from 1.0.** Version 1.1 adds a column (`shipping_limit_ts`). The migration runs on start,
-but an existing database is not reloaded, so the column stays empty until you reload the data once:
+but an existing database is not reloaded, so the column stays empty until you reload the data once
+(the second command re-scores the reloaded orders with the saved model):
 
 ```bash
-docker compose exec api python -m etl.run
+docker compose exec api sh -c "python -m etl.run && python -m ml.train --if-missing"
 ```
 
 ---
