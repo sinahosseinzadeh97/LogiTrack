@@ -41,6 +41,16 @@ export interface RegionRow {
   avg_distance_km: number | null
 }
 
+export type LatenessBucket = 'on_time' | '1-3' | '4-7' | '8+'
+
+export interface LatenessImpactRow {
+  bucket: LatenessBucket
+  orders: number
+  avg_review: number
+  low_review_share: number
+  goods_value: number
+}
+
 export interface SellerRow {
   seller_id: string
   seller_state: string | null

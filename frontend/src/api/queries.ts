@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import apiClient from './client'
 import type {
-  Backtest, BacktestWindow, CategoryRow, DateRange, KPISummary, ModelCard, Page, PredictInput,
+  Backtest, BacktestWindow, CategoryRow, DateRange, KPISummary, LatenessImpactRow, ModelCard, Page, PredictInput,
   Prediction, RegionRow, SellerDetail, SellerQuery, SellerRow, Shipment, ShipmentDetail,
   ShipmentQuery, TrendPoint,
 } from './types'
@@ -27,6 +27,13 @@ export const useCategories = (range: DateRange) =>
 
 export const useRegions = (range: DateRange) =>
   useQuery({ queryKey: ['kpi', 'regions', range], queryFn: () => get<RegionRow[]>('/api/v1/kpi/regions', range), ...STATIC })
+
+export const useLatenessImpact = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'lateness-impact', range],
+    queryFn: () => get<LatenessImpactRow[]>('/api/v1/kpi/lateness-impact', range),
+    ...STATIC,
+  })
 
 export const useSellers = (query: SellerQuery) =>
   useQuery({

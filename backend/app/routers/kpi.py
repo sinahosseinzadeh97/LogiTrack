@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query
 
 from app.auth.service import ViewerUser
 from app.routers.common import EndDate, Session, StartDate, purchase_window, rows
-from app.schemas import CategoryRow, KPISummary, RegionRow, TrendPoint
+from app.schemas import CategoryRow, KPISummary, LatenessImpactRow, RegionRow, TrendPoint
 
 router = APIRouter(prefix="/api/v1/kpi", tags=["kpi"])
 
@@ -110,5 +110,28 @@ async def regions(
                ROUND(AVG(distance_km)::numeric, 1)::float AS avg_distance_km
         FROM shipments WHERE {where} AND customer_state IS NOT NULL
         GROUP BY customer_state ORDER BY orders DESC""",
+        params,
+    )
+
+
+@router.get("/lateness-impact", response_model=list[LatenessImpactRow])
+async def lateness_impact(
+    _: ViewerUser, db: Session, start: StartDate = None, end: EndDate = None
+) -> list[dict]:
+    """Review scores by how late the order was: what a broken promise costs."""
+    where, params = purchase_window(start, end)
+    return await rows(
+        db,
+        f"""
+        SELECT CASE WHEN delay_days <= 0 THEN 'on_time'
+                    WHEN delay_days <= 3 THEN '1-3'
+                    WHEN delay_days <= 7 THEN '4-7'
+                    ELSE '8+' END AS bucket,
+               COUNT(*) AS orders,
+               ROUND(AVG(review_score), 2)::float AS avg_review,
+               ROUND(AVG((review_score <= 2)::int), 4)::float AS low_review_share,
+               ROUND(SUM(price), 2)::float AS goods_value
+        FROM shipments WHERE {where} AND is_late IS NOT NULL AND review_score IS NOT NULL
+        GROUP BY 1 ORDER BY MIN(delay_days)""",
         params,
     )

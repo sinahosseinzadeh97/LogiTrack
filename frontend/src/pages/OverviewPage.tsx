@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useCategories, useKPISummary, useModelCard, useRegions, useTrend } from '@/api/queries'
-import type { DateRange } from '@/api/types'
+import { useCategories, useKPISummary, useLatenessImpact, useModelCard, useRegions, useTrend } from '@/api/queries'
+import type { DateRange, LatenessImpactRow } from '@/api/types'
 import { CategoryChart } from '@/components/charts/CategoryChart'
+import { LatenessImpactChart } from '@/components/charts/LatenessImpactChart'
 import { TrendChart } from '@/components/charts/TrendChart'
 import { DateRangePicker } from '@/components/filters/DateRangePicker'
 import { KPICard } from '@/components/shared/KPICard'
@@ -32,12 +33,23 @@ function ModelTeaser() {
   )
 }
 
+/** Order-weighted mean review of the late buckets vs the on-time one. */
+function reviewGap(rows: LatenessImpactRow[]): string | undefined {
+  const onTime = rows.find((r) => r.bucket === 'on_time')
+  const late = rows.filter((r) => r.bucket !== 'on_time')
+  const lateOrders = late.reduce((n, r) => n + r.orders, 0)
+  if (!onTime || !lateOrders) return undefined
+  const lateAvg = late.reduce((sum, r) => sum + r.avg_review * r.orders, 0) / lateOrders
+  return `Late orders average ${lateAvg.toFixed(2)}★ against ${onTime.avg_review.toFixed(2)}★ on time`
+}
+
 export default function OverviewPage() {
   const [range, setRange] = useState<DateRange>({})
   const kpi = useKPISummary(range)
   const trend = useTrend(range)
   const categories = useCategories(range)
   const regions = useRegions(range)
+  const impact = useLatenessImpact(range)
   const k = kpi.data
   const lateRate = k && k.delivered ? k.late / k.delivered : 0
   const worstRegions = [...(regions.data ?? [])]
@@ -73,6 +85,14 @@ export default function OverviewPage() {
           </QueryState>
         </Section>
         <ModelTeaser />
+      </div>
+
+      <div className="grid-2">
+        <Section title="What lateness costs" subtitle={(impact.data && reviewGap(impact.data)) ?? 'Review score by days past the promise'}>
+          <QueryState isLoading={impact.isLoading} error={impact.error} isEmpty={!impact.data?.length} loading={<SkeletonChart />}>
+            <LatenessImpactChart data={impact.data ?? []} />
+          </QueryState>
+        </Section>
       </div>
 
       <div className="grid-2">

@@ -123,6 +123,36 @@ async def test_trend_and_regions(client: AsyncClient, database: pd.DataFrame) ->
     assert min(regions.values(), key=lambda r: r["on_time_rate"])["state"] == "BA"
 
 
+async def test_lateness_impact_matches_a_pandas_recount(
+    client: AsyncClient, database: pd.DataFrame
+) -> None:
+    headers = await auth_headers(client, "viewer")
+    got = (await client.get("/api/v1/kpi/lateness-impact", headers=headers)).json()
+
+    reviewed = database[database["is_late"].notna() & database["review_score"].notna()]
+    bucket = pd.cut(
+        reviewed["delay_days"].astype(float),
+        bins=[-float("inf"), 0, 3, 7, float("inf")],
+        labels=["on_time", "1-3", "4-7", "8+"],
+    )
+    expected = reviewed.groupby(bucket, observed=True).agg(
+        orders=("order_id", "size"),
+        avg_review=("review_score", "mean"),
+        low_review_share=("review_score", lambda s: (s <= 2).mean()),
+        goods_value=("price", "sum"),
+    )
+    assert [row["bucket"] for row in got] == list(expected.index)
+    for row in got:
+        want = expected.loc[row["bucket"]]
+        assert row["orders"] == want["orders"]
+        assert row["avg_review"] == pytest.approx(want["avg_review"], abs=0.005)
+        assert row["low_review_share"] == pytest.approx(want["low_review_share"], abs=0.00005)
+        assert row["goods_value"] == pytest.approx(want["goods_value"], abs=0.01)
+
+    empty = await client.get("/api/v1/kpi/lateness-impact?start=2030-01-01", headers=headers)
+    assert empty.status_code == 200 and empty.json() == []
+
+
 # --------------------------------------------------------------------------- shipments & sellers
 
 

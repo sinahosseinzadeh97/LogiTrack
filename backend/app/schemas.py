@@ -48,6 +48,17 @@ class RegionRow(BaseModel):
     avg_distance_km: float | None
 
 
+LatenessBucket = Literal["on_time", "1-3", "4-7", "8+"]
+
+
+class LatenessImpactRow(BaseModel):
+    bucket: LatenessBucket = Field(description="Days past the promise: on time, 1-3, 4-7, 8+")
+    orders: int = Field(description="Delivered orders with a review")
+    avg_review: float
+    low_review_share: float = Field(description="Share of 1-2 star reviews")
+    goods_value: float = Field(description="Sum of item prices, BRL")
+
+
 class SellerRow(BaseModel):
     seller_id: str
     seller_state: str | None
