@@ -40,7 +40,7 @@ export default function SellersPage() {
       <Section title="Seller scorecard" subtitle="Late rate is over delivered orders. Shipped by limit: share handed to the carrier by the seller's deadline." actions={minOrdersPicker}>
         <QueryState isLoading={sellers.isLoading} error={sellers.error} isEmpty={!sellers.data?.items.length}>
           <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
+            <table className="data-table" style={{ whiteSpace: 'nowrap' }}>
               <thead>
                 <tr>
                   <th>Seller</th><th>State</th>

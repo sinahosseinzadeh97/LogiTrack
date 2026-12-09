@@ -20,7 +20,7 @@ export function StageBreakdownChart({ data }: { data: StageRow[] }) {
         <Tooltip cursor={{ fill: 'rgba(255,255,255,0.03)' }}
           contentStyle={{ background: 'var(--bg-surface2)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 }}
           formatter={(v) => `${Number(v).toFixed(1)} days`} />
-        <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+        <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} itemSorter={null} />
         {STAGES.map((s) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} stackId="days" fill={s.color} maxBarSize={22} isAnimationActive={false} />
         ))}

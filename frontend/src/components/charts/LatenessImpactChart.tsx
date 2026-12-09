@@ -8,6 +8,8 @@ const BUCKET_LABEL: Record<LatenessBucket, string> = {
   '4-7': '4–7 days late',
   '8+': '8+ days late',
 }
+// Short axis ticks: the full labels overlap at half width and Recharts would drop one.
+const tickLabel = (b: LatenessBucket) => (b === 'on_time' ? 'On time' : `${b.replace('-', '–')} days`)
 
 interface TooltipProps {
   active?: boolean
@@ -30,19 +32,18 @@ function ImpactTooltip({ active, payload }: TooltipProps) {
 
 /** Average review score by how late the order arrived. */
 export function LatenessImpactChart({ data }: { data: LatenessImpactRow[] }) {
-  const rows = data.map((r) => ({ ...r, label: BUCKET_LABEL[r.bucket] }))
   return (
     <ResponsiveContainer width="100%" height={220}>
-      <BarChart data={rows} margin={{ top: 18, right: 8, bottom: 0, left: -24 }}>
+      <BarChart data={data} margin={{ top: 18, right: 8, bottom: 0, left: -24 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" vertical={false} />
-        <XAxis dataKey="label" tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} axisLine={false} tickLine={false} />
+        <XAxis dataKey="bucket" tickFormatter={tickLabel} interval={0} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} axisLine={false} tickLine={false} />
         <YAxis domain={[0, 5]} ticks={[1, 2, 3, 4, 5]} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }}
           axisLine={false} tickLine={false} />
         <Tooltip content={<ImpactTooltip />} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
         <Bar dataKey="avg_review" radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false}>
           <LabelList dataKey="avg_review" position="top" formatter={(v) => `${Number(v).toFixed(2)}★`}
             style={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
-          {rows.map((r) => (
+          {data.map((r) => (
             <Cell key={r.bucket} fill={r.bucket === 'on_time' ? 'var(--accent-green)' : r.bucket === '1-3' ? 'var(--warn)' : 'var(--danger)'} />
           ))}
         </Bar>
