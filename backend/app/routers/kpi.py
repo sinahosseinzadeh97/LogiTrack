@@ -14,6 +14,7 @@ from app.schemas import (
     KPISummary,
     LaneRow,
     LatenessImpactRow,
+    PromisePoint,
     RegionRow,
     TrendPoint,
 )
@@ -229,4 +230,30 @@ async def lanes(
         GROUP BY seller_state, customer_state HAVING COUNT(*) >= :min_orders
         ORDER BY transit_p90_days DESC, orders DESC LIMIT :limit""",
         {**params, "min_orders": min_orders, "limit": limit},
+    )
+
+
+@router.get("/promise", response_model=list[PromisePoint])
+async def promise(
+    _: ViewerUser,
+    db: Session,
+    start: StartDate = None,
+    end: EndDate = None,
+    granularity: Annotated[Literal["week", "month"], Query()] = "week",
+) -> list[dict]:
+    """Promised vs actual delivery time per period: how much slack the promise carries."""
+    where, params = purchase_window(start, end)
+    # granularity is validated by the Literal above, so it is safe to inline.
+    return await rows(
+        db,
+        f"""
+        SELECT DATE_TRUNC('{granularity}', purchase_ts)::date AS period,
+               COUNT(*) AS orders,
+               ROUND(AVG(promised_days)::numeric, 2)::float AS avg_promised_days,
+               {DELIVERY_DAYS} AS avg_actual_days,
+               ROUND(AVG((delay_days <= -7)::int), 4)::float AS early_7d_share
+        FROM shipments WHERE {where} AND is_late IS NOT NULL
+        GROUP BY 1 HAVING COUNT(*) >= {MIN_PERIOD_ORDERS}
+        ORDER BY 1""",
+        params,
     )

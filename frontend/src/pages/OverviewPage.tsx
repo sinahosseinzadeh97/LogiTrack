@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
-  useCategories, useDelayAttribution, useKPISummary, useLatenessImpact, useModelCard, useRegions, useTrend,
+  useCategories, useDelayAttribution, useKPISummary, useLatenessImpact, useModelCard, usePromise, useRegions,
+  useTrend,
 } from '@/api/queries'
-import type { DateRange, HandoffRow, LatenessImpactRow } from '@/api/types'
+import type { DateRange, HandoffRow, LatenessImpactRow, PromisePoint } from '@/api/types'
 import { CategoryChart } from '@/components/charts/CategoryChart'
 import { LatenessImpactChart } from '@/components/charts/LatenessImpactChart'
+import { PromiseChart } from '@/components/charts/PromiseChart'
 import { StageBreakdownChart } from '@/components/charts/StageBreakdownChart'
 import { TrendChart } from '@/components/charts/TrendChart'
 import { DateRangePicker } from '@/components/filters/DateRangePicker'
@@ -63,6 +65,18 @@ function HandoffNote({ rows }: { rows: HandoffRow[] }) {
   )
 }
 
+/** Order-weighted slack between the promised and the actual delivery time. */
+function promiseSlack(points: PromisePoint[]): string | undefined {
+  const usable = points.filter((p) => p.avg_promised_days != null && p.avg_actual_days != null)
+  const orders = usable.reduce((n, p) => n + p.orders, 0)
+  if (!orders) return undefined
+  const mean = (key: 'avg_promised_days' | 'avg_actual_days') =>
+    usable.reduce((sum, p) => sum + (p[key] ?? 0) * p.orders, 0) / orders
+  const early = usable.reduce((sum, p) => sum + (p.early_7d_share ?? 0) * p.orders, 0) / orders
+  return `Promised ${days(mean('avg_promised_days'))} on average, delivered in ${days(mean('avg_actual_days'))}; `
+    + `${pct(early)} arrived a week or more early`
+}
+
 export default function OverviewPage() {
   const [range, setRange] = useState<DateRange>({})
   const kpi = useKPISummary(range)
@@ -71,6 +85,7 @@ export default function OverviewPage() {
   const regions = useRegions(range)
   const impact = useLatenessImpact(range)
   const attribution = useDelayAttribution(range)
+  const promise = usePromise(range)
   const k = kpi.data
   const lateRate = k && k.delivered ? k.late / k.delivered : 0
   const worstRegions = [...(regions.data ?? [])]
@@ -121,6 +136,12 @@ export default function OverviewPage() {
           </QueryState>
         </Section>
       </div>
+
+      <Section title="Promised vs actual delivery time" subtitle={(promise.data && promiseSlack(promise.data)) ?? 'By purchase week, delivered orders'}>
+        <QueryState isLoading={promise.isLoading} error={promise.error} isEmpty={!promise.data?.length} loading={<SkeletonChart />}>
+          <PromiseChart data={promise.data ?? []} />
+        </QueryState>
+      </Section>
 
       <div className="grid-2">
         <Section title="Categories most often late" subtitle={`Red: over 1.5× the overall late rate (${pct(lateRate)})`}>

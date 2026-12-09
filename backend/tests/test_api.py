@@ -151,6 +151,34 @@ async def test_lateness_impact_matches_a_pandas_recount(
         assert row["goods_value"] == pytest.approx(want["goods_value"], abs=0.01)
 
 
+async def test_promise_accuracy_matches_a_pandas_recount(
+    client: AsyncClient, database: pd.DataFrame
+) -> None:
+    headers = await auth_headers(client, "viewer")
+    got = (await client.get("/api/v1/kpi/promise?granularity=month", headers=headers)).json()
+
+    d = database[database["is_late"].notna()]
+    month = d["purchase_ts"].dt.to_period("M").dt.start_time.dt.strftime("%Y-%m-%d")
+    expected = (
+        d.assign(actual=_days_between(d["delivered_ts"], d["purchase_ts"]))
+        .groupby(month)
+        .agg(
+            orders=("order_id", "size"),
+            promised=("promised_days", "mean"),
+            actual=("actual", "mean"),
+            early=("delay_days", lambda s: (s <= -7).mean()),
+        )
+    )
+    expected = expected[expected["orders"] >= 30]
+    assert [p["period"] for p in got] == list(expected.index)
+    for point in got:
+        want = expected.loc[point["period"]]
+        assert point["orders"] == want["orders"]
+        assert point["avg_promised_days"] == pytest.approx(want["promised"], abs=0.005)
+        assert point["avg_actual_days"] == pytest.approx(want["actual"], abs=0.005)
+        assert point["early_7d_share"] == pytest.approx(want["early"], abs=0.00005)
+
+
 def _days_between(later: pd.Series, earlier: pd.Series) -> pd.Series:
     return (later - earlier).dt.total_seconds() / 86_400
 

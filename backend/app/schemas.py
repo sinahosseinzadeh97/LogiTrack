@@ -32,6 +32,14 @@ class TrendPoint(BaseModel):
     avg_delivery_days: float | None
 
 
+class PromisePoint(BaseModel):
+    period: date
+    orders: int = Field(description="Delivered orders bought in the period")
+    avg_promised_days: float | None = Field(description="Purchase to promised date")
+    avg_actual_days: float | None = Field(description="Purchase to delivery")
+    early_7d_share: float | None = Field(description="Share delivered 7+ days before the promise")
+
+
 class CategoryRow(BaseModel):
     category: str
     orders: int

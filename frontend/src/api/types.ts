@@ -25,6 +25,14 @@ export interface TrendPoint {
   avg_delivery_days: number | null
 }
 
+export interface PromisePoint {
+  period: string
+  orders: number
+  avg_promised_days: number | null
+  avg_actual_days: number | null
+  early_7d_share: number | null
+}
+
 export interface CategoryRow {
   category: string
   orders: number

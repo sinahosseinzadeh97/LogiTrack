@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import apiClient from './client'
 import type {
   Backtest, BacktestWindow, CategoryRow, DateRange, DelayAttribution, KPISummary, LaneRow, LatenessImpactRow,
-  ModelCard, Page, PredictInput,
+  ModelCard, Page, PredictInput, PromisePoint,
   Prediction, RegionRow, SellerDetail, SellerQuery, SellerRow, Shipment, ShipmentDetail,
   ShipmentQuery, TrendPoint,
 } from './types'
@@ -20,6 +20,13 @@ export const useTrend = (range: DateRange, granularity: 'week' | 'month' = 'week
   useQuery({
     queryKey: ['kpi', 'trend', range, granularity],
     queryFn: () => get<TrendPoint[]>('/api/v1/kpi/trend', { ...range, granularity }),
+    ...STATIC,
+  })
+
+export const usePromise = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'promise', range],
+    queryFn: () => get<PromisePoint[]>('/api/v1/kpi/promise', { ...range, granularity: 'week' }),
     ...STATIC,
   })
 
