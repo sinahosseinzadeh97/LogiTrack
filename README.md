@@ -100,6 +100,8 @@ the lane (`GET /api/v1/kpi/lanes`).
 promise dropped to 15.2 days, the same shift that breaks the model that month (see
 [Month by month](#month-by-month)).
 
+![What lateness costs, where late orders lose time, and promised against actual delivery time](docs/screenshots/business-case.png)
+
 ---
 
 ## Quick start
@@ -168,6 +170,8 @@ features the model saw when the order was placed.
 ![Overview](docs/screenshots/overview.png)
 
 ![Regions](docs/screenshots/regions.png)
+
+![Slowest lanes by carrier transit time](docs/screenshots/lanes.png)
 
 ---
 
@@ -517,13 +521,15 @@ cd frontend && npm run lint && npm test && npm run build
 
 `TEST_DATABASE_URL` must point at a database you can throw away: the tests drop and rebuild it.
 
-**Backend: 32 tests, 93% coverage.** The API tests run against real PostgreSQL built by the Alembic
+**Backend: 39 tests, 94% coverage.** The API tests run against real PostgreSQL built by the Alembic
 migration, with synthetic Olist-shaped data loaded through the real ETL command. They cover:
 
 - the leakage rules: brute-force recount of point-in-time features, and an order's own outcome
   never changing its features;
 - the out-of-time split, threshold selection, and training on data with a known signal;
 - the backtest endpoint against an independent pandas recount, and the KPI summary against pandas;
+- the business-case endpoints (lateness impact, delay attribution, lanes, promise accuracy) and the
+  seller SLA rate against pandas, and the ETL's shipping-limit and out-of-order timestamp rules;
 - authentication: single-use refresh tokens, logout, the rate limit, and every role boundary.
 
 **Frontend: 8 tests** for the formatting helpers and the pagination component, plus ESLint and a strict
@@ -598,6 +604,20 @@ visual design but replaces almost everything underneath. The full list is in
 - PyJWT and bcrypt instead of python-jose and passlib, atomic refresh rotation, seeded demo accounts.
 - One `docker compose up` that works from a fresh clone, and CI that proves it.
 - Tests against real PostgreSQL, including tests that fail if the leak comes back.
+
+**What v1.1 added** ([release notes](https://github.com/sinahosseinzadeh97/LogiTrack/releases/tag/v1.1.0))
+
+v1.0 measured how late deliveries are. v1.1 adds what lateness costs, who lost the time, and how
+padded the promise is:
+
+- Review score by days late, on the Overview page.
+- Delay attribution: approval, seller handling and carrier transit for on-time and late orders, and
+  the late rate of orders handed to the carrier after the seller's shipping limit.
+- Slowest seller-state to customer-state lanes by carrier transit, on the Regions page.
+- A per-seller "shipped by limit" rate on the Sellers pages.
+- Promised against actual delivery time, week by week.
+- The seller's shipping limit loaded by the ETL (migration `0002`), and a count of orders whose
+  timestamps run backwards.
 
 ---
 
