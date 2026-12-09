@@ -8,7 +8,7 @@ import pytest
 
 from etl.extract import read_olist
 from etl.features import add_point_in_time_features
-from etl.transform import build_orders
+from etl.transform import build_orders, timeline_issues
 from tests.factory import make_raw
 
 
@@ -64,6 +64,41 @@ def test_order_totals_cover_every_item_but_seller_comes_from_the_first() -> None
     assert row["price"] == pytest.approx(first["price"] + 100.0)
     assert row["freight_value"] == pytest.approx(first["freight_value"] + 10.0)
     assert row["seller_id"] == first["seller_id"]
+
+
+def test_shipping_limit_is_the_earliest_across_the_orders_items() -> None:
+    raw = make_raw(n_orders=2)
+    items = raw["olist_order_items_dataset"]
+    earlier = items.iloc[[0]].assign(order_item_id=2, shipping_limit_date="2016-12-30 10:00:00")
+    raw["olist_order_items_dataset"] = pd.concat([items, earlier], ignore_index=True)
+
+    df = build_orders(raw).set_index("order_id")
+    assert df.loc["o00000", "shipping_limit_ts"] == pd.Timestamp("2016-12-30 10:00:00")
+    assert df.loc["o00001", "shipping_limit_ts"] == pd.Timestamp(
+        items.loc[1, "shipping_limit_date"]
+    )
+
+
+def test_out_of_order_timestamps_are_counted_and_kept(caplog: pytest.LogCaptureFixture) -> None:
+    raw = make_raw(n_orders=3)
+    o = raw["olist_orders_dataset"]
+    o.loc[0, "order_delivered_carrier_date"] = "2016-01-01 00:00:00"  # before purchase
+    o.loc[1, ["order_purchase_timestamp", "order_approved_at"]] = "2017-12-20 00:00:00"
+    o.loc[1, ["order_status", "order_delivered_customer_date", "order_delivered_carrier_date"]] = [
+        "delivered",
+        "2018-01-01 00:00:00",
+        "2018-01-05 00:00:00",  # handed to the carrier after it was delivered
+    ]
+    with caplog.at_level("WARNING", logger="etl.transform"):
+        df = build_orders(raw)
+
+    assert timeline_issues(df) == {
+        "carrier_before_purchase": 1,
+        "carrier_before_approval": 1,
+        "delivered_before_carrier": 1,
+    }
+    assert "out-of-order timestamps" in caplog.text
+    assert df.set_index("order_id").loc["o00000", "carrier_ts"] == pd.Timestamp("2016-01-01")
 
 
 def test_distance_between_sao_paulo_and_rio_is_about_360_km() -> None:

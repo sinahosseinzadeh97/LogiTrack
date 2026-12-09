@@ -32,6 +32,14 @@ class TrendPoint(BaseModel):
     avg_delivery_days: float | None
 
 
+class PromisePoint(BaseModel):
+    period: date
+    orders: int = Field(description="Delivered orders bought in the period")
+    avg_promised_days: float | None = Field(description="Purchase to promised date")
+    avg_actual_days: float | None = Field(description="Purchase to delivery")
+    early_7d_share: float | None = Field(description="Share delivered 7+ days before the promise")
+
+
 class CategoryRow(BaseModel):
     category: str
     orders: int
@@ -48,6 +56,49 @@ class RegionRow(BaseModel):
     avg_distance_km: float | None
 
 
+LatenessBucket = Literal["on_time", "1-3", "4-7", "8+"]
+
+
+class LatenessImpactRow(BaseModel):
+    bucket: LatenessBucket = Field(description="Days past the promise: on time, 1-3, 4-7, 8+")
+    orders: int = Field(description="Delivered orders with a review")
+    avg_review: float
+    low_review_share: float = Field(description="Share of 1-2 star reviews")
+    goods_value: float = Field(description="Sum of item prices, BRL")
+
+
+class StageRow(BaseModel):
+    outcome: Literal["on_time", "late"]
+    orders: int
+    approval_days: float | None = Field(description="Purchase to payment approval")
+    handling_days: float | None = Field(description="Approval to carrier handoff (seller)")
+    transit_days: float | None = Field(description="Carrier handoff to delivery (carrier)")
+
+
+class HandoffRow(BaseModel):
+    handoff: Literal["by_limit", "after_limit"] = Field(
+        description="Seller handed the order to the carrier by, or after, its shipping limit"
+    )
+    orders: int
+    late: int
+    late_rate: float | None
+    share_of_late: float | None = Field(description="Share of all late orders in the comparison")
+
+
+class DelayAttribution(BaseModel):
+    stages: list[StageRow]
+    handoff: list[HandoffRow]
+
+
+class LaneRow(BaseModel):
+    seller_state: str
+    customer_state: str
+    orders: int
+    late_rate: float | None
+    transit_p50_days: float | None
+    transit_p90_days: float | None
+
+
 class SellerRow(BaseModel):
     seller_id: str
     seller_state: str | None
@@ -56,6 +107,9 @@ class SellerRow(BaseModel):
     late_rate: float | None
     avg_delay_days_late: float | None
     avg_freight: float | None
+    sla_rate: float | None = Field(
+        description="Share of orders handed to the carrier by the shipping limit"
+    )
 
 
 class SellerPage(BaseModel):

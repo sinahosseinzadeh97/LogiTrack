@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 
 STATES = ["SP", "RJ", "MG", "BA"]
+SHIPPING_LIMIT_DAYS = 3  # seller must hand the order to the carrier within 3 days
+BAD_TIMELINE_EVERY = 500  # rows i % 500 == 0 / 1 get an impossible carrier timestamp
 CATEGORIES = ["bed_bath_table", "health_beauty", "toys"]
 ZIPS = {"SP": "01001", "RJ": "20001", "MG": "30001", "BA": "40001"}
 COORDS = {
@@ -35,6 +37,23 @@ def make_raw(n_orders: int = 3_000, seed: int = 7) -> dict[str, pd.DataFrame]:
     )
     estimated = (purchase + pd.to_timedelta(promised, unit="D")).normalize()
 
+    sellers_of_order = rng.choice(seller_ids, n_orders)
+    products = rng.choice([f"p{i}" for i in range(len(CATEGORIES))], n_orders)
+    prices = rng.uniform(10, 300, n_orders).round(2)
+    freights = rng.uniform(5, 40, n_orders).round(2)
+    reviews = rng.integers(1, 6, n_orders)
+    # Drawn last so the values above stay what they were before these columns existed.
+    # The seller hands over after a share of the total transit; a late handoff (past the
+    # limit) therefore comes with a longer delivery.
+    carrier = pd.Series(
+        purchase + pd.to_timedelta(transit * rng.uniform(0.05, 0.4, n_orders), unit="D")
+    )
+    carrier = carrier.where(status != "canceled")
+    position = np.arange(n_orders) % BAD_TIMELINE_EVERY
+    carrier = carrier.mask(position == 0, pd.Series(purchase) - pd.Timedelta(days=1))
+    carrier = carrier.mask(position == 1, delivered + pd.Timedelta(days=1))
+    limit = purchase + pd.Timedelta(days=SHIPPING_LIMIT_DAYS)
+
     orders = pd.DataFrame(
         {
             "order_id": order_ids,
@@ -42,20 +61,20 @@ def make_raw(n_orders: int = 3_000, seed: int = 7) -> dict[str, pd.DataFrame]:
             "order_status": status,
             "order_purchase_timestamp": purchase.strftime("%Y-%m-%d %H:%M:%S"),
             "order_approved_at": purchase.strftime("%Y-%m-%d %H:%M:%S"),
-            "order_delivered_carrier_date": None,
+            "order_delivered_carrier_date": carrier.dt.strftime("%Y-%m-%d %H:%M:%S"),
             "order_delivered_customer_date": delivered.dt.strftime("%Y-%m-%d %H:%M:%S"),
             "order_estimated_delivery_date": estimated.strftime("%Y-%m-%d %H:%M:%S"),
         }
     )
-    sellers_of_order = rng.choice(seller_ids, n_orders)
     items = pd.DataFrame(
         {
             "order_id": order_ids,
             "order_item_id": 1,
-            "product_id": rng.choice([f"p{i}" for i in range(len(CATEGORIES))], n_orders),
+            "product_id": products,
             "seller_id": sellers_of_order,
-            "price": rng.uniform(10, 300, n_orders).round(2),
-            "freight_value": rng.uniform(5, 40, n_orders).round(2),
+            "shipping_limit_date": limit.strftime("%Y-%m-%d %H:%M:%S"),
+            "price": prices,
+            "freight_value": freights,
         }
     )
     return {
@@ -98,7 +117,7 @@ def make_raw(n_orders: int = 3_000, seed: int = 7) -> dict[str, pd.DataFrame]:
         "olist_order_reviews_dataset": pd.DataFrame(
             {
                 "order_id": order_ids,
-                "review_score": rng.integers(1, 6, n_orders),
+                "review_score": reviews,
             }
         ),
     }

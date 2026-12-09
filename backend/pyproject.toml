@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "logitrack"
-version = "1.0.0"
+version = "1.1.0"
 description = "Delivery-performance analytics and late-delivery prediction on the Olist e-commerce dataset."
 requires-python = ">=3.12"
 license = { text = "MIT" }

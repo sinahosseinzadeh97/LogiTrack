@@ -1,7 +1,8 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import apiClient from './client'
 import type {
-  Backtest, BacktestWindow, CategoryRow, DateRange, KPISummary, ModelCard, Page, PredictInput,
+  Backtest, BacktestWindow, CategoryRow, DateRange, DelayAttribution, KPISummary, LaneRow, LatenessImpactRow,
+  ModelCard, Page, PredictInput, PromisePoint,
   Prediction, RegionRow, SellerDetail, SellerQuery, SellerRow, Shipment, ShipmentDetail,
   ShipmentQuery, TrendPoint,
 } from './types'
@@ -22,11 +23,35 @@ export const useTrend = (range: DateRange, granularity: 'week' | 'month' = 'week
     ...STATIC,
   })
 
+export const usePromise = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'promise', range],
+    queryFn: () => get<PromisePoint[]>('/api/v1/kpi/promise', { ...range, granularity: 'week' }),
+    ...STATIC,
+  })
+
 export const useCategories = (range: DateRange) =>
   useQuery({ queryKey: ['kpi', 'categories', range], queryFn: () => get<CategoryRow[]>('/api/v1/kpi/categories', range), ...STATIC })
 
 export const useRegions = (range: DateRange) =>
   useQuery({ queryKey: ['kpi', 'regions', range], queryFn: () => get<RegionRow[]>('/api/v1/kpi/regions', range), ...STATIC })
+
+export const useLatenessImpact = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'lateness-impact', range],
+    queryFn: () => get<LatenessImpactRow[]>('/api/v1/kpi/lateness-impact', range),
+    ...STATIC,
+  })
+
+export const useDelayAttribution = (range: DateRange) =>
+  useQuery({
+    queryKey: ['kpi', 'delay-attribution', range],
+    queryFn: () => get<DelayAttribution>('/api/v1/kpi/delay-attribution', range),
+    ...STATIC,
+  })
+
+export const useLanes = (range: DateRange) =>
+  useQuery({ queryKey: ['kpi', 'lanes', range], queryFn: () => get<LaneRow[]>('/api/v1/kpi/lanes', range), ...STATIC })
 
 export const useSellers = (query: SellerQuery) =>
   useQuery({

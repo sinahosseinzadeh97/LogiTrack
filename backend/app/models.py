@@ -35,6 +35,8 @@ class Shipment(Base):
     purchase_ts: Mapped[datetime] = mapped_column(DateTime)
     approved_ts: Mapped[datetime | None] = mapped_column(DateTime)
     carrier_ts: Mapped[datetime | None] = mapped_column(DateTime)
+    # Latest time the seller may hand the order to the carrier (earliest across items).
+    shipping_limit_ts: Mapped[datetime | None] = mapped_column(DateTime)
     delivered_ts: Mapped[datetime | None] = mapped_column(DateTime)
     estimated_delivery: Mapped[date | None] = mapped_column(Date)
 

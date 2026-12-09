@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.1.0 — 2026-12-09
+
+Turns the dashboard from "how late are we" into "what lateness costs, who causes it, and how honest
+the promise is".
+
+### Added
+
+- **Cost of lateness**: `GET /api/v1/kpi/lateness-impact` gives the review score, the share of 1–2★
+  reviews and the goods value of delivered orders, bucketed by days late (on time, 1–3, 4–7, 8+). New
+  "What lateness costs" panel on the Overview page.
+- **Seller or carrier**: `GET /api/v1/kpi/delay-attribution` splits delivery time into approval,
+  seller handling and carrier transit for on-time and late orders, and compares the late rate of orders
+  handed to the carrier by vs after the seller's shipping limit. New "Where late orders lose time"
+  panel on the Overview page.
+- **Slowest lanes**: `GET /api/v1/kpi/lanes` gives late rate and median and 90th-percentile carrier
+  transit per seller-state to customer-state lane. New table on the Regions page.
+- **Seller SLA**: the seller scorecard has `sla_rate`, the share of orders handed to the carrier by the
+  shipping limit, as a sortable column and a card on the seller page.
+- **Promise accuracy**: `GET /api/v1/kpi/promise` gives promised vs actual delivery days and the share
+  delivered a week or more early, per week or month. New chart on the Overview page.
+- `shipments.shipping_limit_ts` (migration `0002`), read from the order items' `shipping_limit_date`.
+- The ETL logs how many orders have out-of-order timestamps (carrier before purchase or approval,
+  delivery before carrier). They are kept as recorded; stage averages leave those stages out.
+
+### Changed
+
+- The bundled sample was regenerated to carry `shipping_limit_date` (same seed, same 22,962 orders).
+
+### Fixed
+
+- Running the Alembic migrations in-process silenced every logger that already existed, such as the
+  ETL's (`fileConfig` now keeps them).
+
+### Upgrading
+
+The migration runs on start, but `etl.run --if-empty` does not reload a database that already has
+data, so the new column stays empty. Reload once; the second command re-scores the reloaded orders
+with the saved model:
+
+```bash
+docker compose exec api sh -c "python -m etl.run && python -m ml.train --if-missing"
+```
+
 ## 1.0.0 — 2026-10-18
 
 A rewrite of the v0 prototype. The visual design is kept; the data pipeline, model, API, frontend
