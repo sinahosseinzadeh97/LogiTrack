@@ -143,12 +143,18 @@ docker compose down -v
 docker compose up --build
 ```
 
-**Upgrading from 1.0.** Version 1.1 adds a column (`shipping_limit_ts`). The migration runs on start,
-but an existing database is not reloaded, so the column stays empty until you reload the data once
-(the second command re-scores the reloaded orders with the saved model):
+**Upgrading from 1.1** needs nothing: the first start adds the new comparison to the saved model card.
+
+**Upgrading from 1.0.** Version 1.1 added a column (`shipping_limit_ts`). The migration runs on start,
+but an existing database is not reloaded, so the column stays empty until you reload the data once,
+retrain on it, and restart the API so it loads the new model:
 
 ```bash
-docker compose exec api sh -c "python -m etl.run && python -m ml.train --if-missing"
+docker compose exec api sh -c "python -m etl.run && python -m ml.train"
+```
+
+```bash
+docker compose restart api
 ```
 
 ---
@@ -158,11 +164,11 @@ docker compose exec api sh -c "python -m etl.run && python -m ml.train --if-miss
 | Page | What it shows |
 |---|---|
 | **Overview** | Headline KPIs for any purchase-date range, weekly on-time trend, what lateness costs in review scores, where late orders lose time (seller handling or carrier transit), promised vs actual delivery time, the categories most often late, the hardest destination states, and a summary of the model |
-| **At-risk queue** | The backtest: choose a morning after the training cutoff and see the in-transit queue, the flagged orders, and precision, recall and lift against the real outcomes |
+| **At-risk queue** | The backtest: choose a morning after the training cutoff and how many orders your team can handle in a day, and see that many of the riskiest orders in transit, how many really were late, and precision and lift against the whole queue |
 | **Orders** | All 99k orders with filters for status, destination state, outcome, date range and order ID; sort by date, risk or delay; CSV export for analysts |
 | **Sellers** | A scorecard sortable by late rate, average delay, volume, freight and the share of orders handed to the carrier by the seller's deadline, with a minimum-volume filter, plus a page per seller with a monthly trend and their orders |
 | **Regions** | A tile map of the 27 states coloured by on-time rate, a sortable table with delivery time, freight and distance, and the slowest seller-state to customer-state lanes by carrier transit time |
-| **Model** | The model card: metrics against baselines, month-by-month quality, permutation feature importance, and a what-if form that scores a hypothetical order |
+| **Model** | The model card: metrics against baselines, month-by-month quality, permutation feature importance, the test of re-scoring orders every morning, and a what-if form that scores a hypothetical order |
 
 Every order opens a detail drawer that shows the outcome, the risk score, and the exact
 features the model saw when the order was placed.
@@ -191,9 +197,11 @@ The rebuild fixes both. Each rule below is enforced in code and covered by tests
 | Rule | Implementation |
 |---|---|
 | A feature may only use what was knowable at purchase time | History features are built from *due events*: the day after an order's promised date we know whether it made it. `pd.merge_asof(..., allow_exact_matches=False)` looks up running totals strictly before each purchase ([`backend/etl/features.py`](backend/etl/features.py)). |
-| Test data comes strictly after training data | Train on orders bought before **1 February 2018** whose promised date is also before it, so no training label comes from the future. Test on every order bought afterwards ([`backend/ml/train.py`](backend/ml/train.py)). |
+| Test data comes strictly after training data | Train on orders bought before **1 February 2018** whose promised date is also before it, so no training label comes from the future. Test on every order bought afterwards (`split` in [`backend/ml/features.py`](backend/ml/features.py)). |
+| A replayed morning may only use events recorded before it | Orders bought later are dropped and every later timestamp is blanked before anything is computed. Tests change all of it and check that nothing moves ([`backend/ml/snapshots.py`](backend/ml/snapshots.py)). |
+| A success bar is written down before the result is seen | The bar for the in-flight model was committed before the comparison was run, and a miss is published ([`backend/ml/inflight.py`](backend/ml/inflight.py)). |
 | The test set is used exactly once | The feature set is chosen by rolling-origin cross-validation *inside* the training window (four folds, each with an earlier cutoff), and the alert threshold on the last 15% of the training window by time. The test period is scored a single time, at the end. |
-| Results are reproducible | Fixed row order and random seeds. Two training runs, and a run inside Docker on another machine, produce identical model cards. |
+| Results are reproducible | Fixed row order and random seeds. With the same library versions, two training runs, or runs on macOS and inside Docker, produce identical numbers. scikit-learn is not pinned to one version, and another one can move the last digits. |
 | Leaks get caught automatically | `test_an_orders_own_outcome_never_changes_its_features` and a brute-force recount of every seller feature. Re-introducing a 60-day look-ahead makes both tests fail. |
 
 An honest model looks worse on paper, and that is the point. In this data, lateness is driven mostly
@@ -222,12 +230,61 @@ average.
 
 ### The backtest
 
-| Morning of | In transit | Flagged | Flagged that were late | Late rate of whole queue | Lift |
-|---|---|---|---|---|---|
-| 15 Mar 2018 (Feb–Mar backlog) | 3,753 | 360 | 74.7% | 39.0% | 1.9× |
-| 20 Apr 2018 | 2,701 | 194 | 28.9% | 15.5% | 1.9× |
-| 24 May 2018 (national truckers' strike) | 2,163 | 271 | 29.2% | 24.5% | **1.2×** |
-| 10 Jul 2018 | 1,579 | 105 | 15.2% | 7.3% | 2.1× |
+A team that can handle 100 orders a day takes the 100 riskiest. The model's own F1 threshold is shown
+next to it: it flags three times as many orders on a bad morning as on a quiet one, whatever the team can do.
+
+| Morning of | In transit | Late rate of whole queue | Late in the top 100 | Lift@100 | F1 threshold: flagged | of them late | lift |
+|---|---|---|---|---|---|---|---|
+| 15 Mar 2018 (Feb–Mar backlog) | 3,753 | 39.0% | 86 | 2.2× | 360 | 74.7% | 1.9× |
+| 20 Apr 2018 | 2,701 | 15.5% | 29 | 1.9× | 194 | 28.9% | 1.9× |
+| 24 May 2018 (national truckers' strike) | 2,163 | 24.5% | 31 | **1.3×** | 271 | 29.2% | **1.2×** |
+| 10 Jul 2018 | 1,579 | 7.3% | 15 | 2.0× | 105 | 15.2% | 2.1× |
+
+### Would re-scoring orders every morning be better?
+
+The score above is set at checkout and never changes, although much more is known a week later: whether
+the seller has handed the order over, how long it has been on the road, how many days are left. So a
+second model was fitted on what each open order looked like on 44 Mondays before the cutoff, and
+compared with the checkout score on the 30 Mondays after it. Every morning each one picks 100 orders.
+
+| Top 100 ranked by | Late orders caught per morning | Mean lift@100 | Same, orders with 3+ days left | Median days left (mean over mornings) |
+|---|---|---|---|---|
+| Risk at checkout | 32 | 2.08× | 2.08× | 14 |
+| Re-scored each morning | 72 | 5.52× | 4.63× | 3 |
+| Due soonest, no model | 66 | 5.01× | 3.48× | 2 |
+
+The conditions for switching were
+[committed before the comparison was run](https://github.com/sinahosseinzadeh97/LogiTrack/commit/ebfaf30).
+All five had to hold:
+
+| Condition | Needed | Result | |
+|---|---|---|---|
+| Mean gain over the checkout score | +0.30 | +3.44 | met |
+| Worst morning against the checkout score | −0.20 | +0.15 | met |
+| Mean gain over sorting by due date | +0.30 | +0.52 | met |
+| Mean gain over the checkout score, orders with 3+ days left | +0.30 | +2.55 | met |
+| Worst morning against the checkout score, orders with 3+ days left | −0.20 | **−0.49** (12 March) | **missed** |
+
+**So it was not adopted, and the queue still ranks by the risk at checkout.** On 12 March 2018, near the
+peak of the backlog, 37% of the whole queue was late, and among orders with days left to act the new
+ranking found 61 late ones in its top 100 where the old one found 78. One bad morning in thirty is a strict reason to say no, but
+it is the rule that was written down, and loosening it after seeing the result would make the test
+worthless.
+
+Two things to keep in mind when reading the table. The re-scored list is mostly orders that are nearly
+due, three days left against two weeks, so it finds more late orders but leaves less time to act on
+them. And sorting by due date, which needs no model at all, also
+caught far more late orders than the checkout score. Both are worth a new test with its own bar, on
+mornings that were not used for this one. An order can be in the top 100 on several mornings, so the
+daily counts do not add up to a number of different orders.
+
+These numbers come from the one recorded run, with scikit-learn 1.9. Version 1.10, which the Docker image
+installs today, moves the second decimal (the missed condition reads −0.52, as in the screenshot below) and
+changes no verdict. The
+bundled 25% sample gives different numbers, because 100 orders is a much larger share of a smaller queue;
+it misses the bar as well, on the gain over sorting by due date (+0.28).
+
+![The in-flight comparison on the Model page](docs/screenshots/inflight.png)
 
 ### Month by month
 
@@ -295,7 +352,7 @@ flowchart LR
 | Features | `features.py` | Point-in-time features from due events: the seller's earlier orders and their smoothed miss rate, the network-wide miss rate over the last 14 days, order volume over the last 7 days, and how this order's promise compares with the previous week's typical promise. |
 | Load | `load.py` | Replaces the table in one transaction (`TRUNCATE` + `COPY`). Readers keep seeing the old rows until it commits, and re-running is always safe. |
 
-### 2. Training (`backend/ml/`, about 25 seconds on the full data)
+### 2. Training (`backend/ml/`, under 30 seconds on the full data)
 
 1. Split at the cutoff with the "labels knowable at the cutoff" rule.
 2. Choose the feature set (order only, plus seller history, plus network signals) by rolling-origin CV
@@ -303,7 +360,8 @@ flowchart LR
 3. Choose the threshold that maximises F1 on the last 15% of the training window.
 4. Refit on the whole training window and score the test period once: metrics, baselines, monthly
    breakdown, permutation importance.
-5. Save the scikit-learn `Pipeline` (derived features → ordinal encoding → `HistGradientBoostingClassifier`)
+5. Compare the checkout score with re-scoring open orders every morning, on every Monday after the cutoff.
+6. Save the scikit-learn `Pipeline` (derived features → ordinal encoding → `HistGradientBoostingClassifier`)
    and the model card, then write `delay_probability` for every order back to the database.
 
 Because preprocessing lives inside the pipeline, the API and the trainer can never disagree about how
@@ -368,9 +426,10 @@ Alembic (`backend/alembic/versions/`).
 | Delivery time | Purchase timestamp to delivery timestamp, delivered orders only |
 | Due event | The day after an order's promised date, when it becomes known whether the promise was kept |
 | In transit (backtest) | Bought in the 60 days before the as-of morning, not delivered by then, not cancelled, not yet due, and not part of the training set |
-| Precision (backtest) | Share of flagged orders that turned out late (never-delivered orders count as late) |
-| Recall (backtest) | Share of the queue's late orders that were flagged |
-| Lift | Precision ÷ late rate of the whole queue |
+| K | How many orders a team can handle in a day; 100 unless you choose otherwise |
+| Precision@K | Share of the K riskiest orders in the queue that turned out late (never-delivered orders count as late) |
+| Lift@K | Precision@K ÷ late rate of the whole queue |
+| Late orders caught | How many of the K riskiest orders turned out late, and their share of all late orders in the queue |
 | Shipping limit | The seller's deadline to hand the order to the carrier; for an order with several items, the earliest one |
 | Stages | Approval (purchase → payment approved), seller handling (approved → handed to the carrier), carrier transit (handed over → delivered). A stage whose recorded timestamps run backwards is left out of the averages |
 | Shipped by limit | Share of a seller's orders handed to the carrier on or before the shipping limit |
@@ -407,7 +466,7 @@ Interactive documentation is served at `/docs` (Swagger UI) and `/redoc`. All en
 | GET | `/api/v1/sellers` | viewer | `start`, `end`, `min_orders`, `sort`, `order`, `page`, `page_size` |
 | GET | `/api/v1/sellers/{seller_id}` | viewer | |
 | GET | `/api/v1/alerts/window` | viewer | |
-| GET | `/api/v1/alerts` | viewer | `as_of` (date on or after the cutoff), `limit` |
+| GET | `/api/v1/alerts` | viewer | `as_of` (date on or after the cutoff), `capacity` (1 to 500, default 100) |
 | GET | `/api/v1/ml/model` | viewer | |
 | POST | `/api/v1/ml/predict` | analyst | any model inputs; omitted ones use typical values |
 
@@ -419,7 +478,7 @@ TOKEN=$(curl -s -X POST localhost:8080/auth/login -H 'content-type: application/
 ```
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/alerts?as_of=2018-03-15&limit=5" | jq .stats
+curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/alerts?as_of=2018-03-15&capacity=100" | jq .at_capacity
 ```
 
 ---
@@ -521,18 +580,22 @@ cd frontend && npm run lint && npm test && npm run build
 
 `TEST_DATABASE_URL` must point at a database you can throw away: the tests drop and rebuild it.
 
-**Backend: 39 tests, 94% coverage.** The API tests run against real PostgreSQL built by the Alembic
+**Backend: 58 tests, 96% coverage.** The API tests run against real PostgreSQL built by the Alembic
 migration, with synthetic Olist-shaped data loaded through the real ETL command. They cover:
 
 - the leakage rules: brute-force recount of point-in-time features, and an order's own outcome
   never changing its features;
+- the morning snapshots: a brute-force recount, and changing everything recorded on or after a morning
+  never changes that morning's snapshot;
 - the out-of-time split, threshold selection, and training on data with a known signal;
-- the backtest endpoint against an independent pandas recount, and the KPI summary against pandas;
+- the in-flight comparison: which labels it may learn from, and that missing any one condition fails the bar;
+- the backtest endpoint, precision@K and lift@K against an independent pandas recount, and the KPI
+  summary against pandas;
 - the business-case endpoints (lateness impact, delay attribution, lanes, promise accuracy) and the
   seller SLA rate against pandas, and the ETL's shipping-limit and out-of-order timestamp rules;
 - authentication: single-use refresh tokens, logout, the rate limit, and every role boundary.
 
-**Frontend: 8 tests** for the formatting helpers and the pagination component, plus ESLint and a strict
+**Frontend: 11 tests** for the formatting, capacity and comparison helpers and the pagination component, plus ESLint and a strict
 TypeScript build.
 
 **CI** (GitHub Actions, on every push to `main` and every pull request):
@@ -559,7 +622,8 @@ backend/
     schemas.py       response and request models
     seed.py          demo accounts
   etl/               extract → transform → features → load; run.py (CLI), sample.py
-  ml/                features.py (pipeline), train.py (split, CV, evaluation, scoring), model_store.py
+  ml/                features.py (pipeline, split), train.py (CV, evaluation, scoring), model_store.py,
+                     snapshots.py (orders as of a morning), inflight.py (the in-flight comparison)
   alembic/           schema migrations
   tests/             factory.py (synthetic data), unit tests, API tests
   docker-entrypoint.sh
@@ -619,6 +683,14 @@ padded the promise is:
 - The seller's shipping limit loaded by the ETL (migration `0002`), and a count of orders whose
   timestamps run backwards.
 
+**What v1.2 adds** (unreleased)
+
+- The At-risk queue is sized by capacity, "our team can handle K orders a day", with precision@K, lift@K
+  and late orders caught, instead of by the F1 threshold.
+- Snapshots of every open order as of a given morning, with tests that nothing recorded later leaks in.
+- A test of re-scoring open orders every morning, against a bar fixed beforehand. It missed the bar, and
+  is [reported above](#would-re-scoring-orders-every-morning-be-better) and on the Model page.
+
 ---
 
 ## Known limitations and roadmap
@@ -630,6 +702,9 @@ padded the promise is:
 - **Network-shock features.** With essentially one major shock in the training window, signals like
   the recent miss rate do not generalise. Longer history or external signals (holidays, strikes,
   carrier capacity) would be needed.
+- **Event times are taken at face value.** The morning snapshots assume each timestamp was in the system
+  when it says the event happened. Olist does not record when a row was written, so late data entry would
+  make the snapshots know slightly too much.
 - **Order grain.** Seller and category come from an order's first item; 1.3% of orders have several
   sellers.
 - **Out-of-order timestamps.** A few orders were recorded as handed to the carrier before they were

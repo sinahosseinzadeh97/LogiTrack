@@ -50,7 +50,7 @@ function RankingTable({ report: r }: { report: InflightReport }) {
       <table className="data-table">
         <thead>
           <tr>
-            <th>Top {r.k} ranked by</th><th>Late per morning</th><th>Lift</th><th>Lift, {r.act_days}+ days left</th><th>Days left</th>
+            <th>Top {r.k} ranked by</th><th>Late caught</th><th>Lift</th><th>Lift, {r.act_days}+ days left</th><th>Median days left</th>
           </tr>
         </thead>
         <tbody>
@@ -85,7 +85,7 @@ function BarTable({ report: r }: { report: InflightReport }) {
                 <td className="font-mono">{signed(c.bar)}</td>
                 <td className="font-mono">
                   {signed(c.value)}
-                  {worst && <span className="text-muted" style={{ marginLeft: 6, fontSize: '0.75rem' }}>{shortDate(worst)}</span>}
+                  {worst && <div className="text-muted" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{shortDate(worst)}</div>}
                 </td>
                 <td><span className={`badge ${c.passed ? 'badge-green' : 'badge-danger'}`}>{c.passed ? 'Met' : 'Missed'}</span></td>
               </tr>
@@ -109,7 +109,7 @@ export function InflightComparison({ report: r }: { report: InflightReport }) {
         {r.bar_met
           ? 'The At-risk queue still ranks by the risk at checkout: that decision was made on the full dataset, where one condition was missed.'
           : 'The At-risk queue keeps ranking by the risk at checkout.'}
-        {' '}Lift is how many times more often the top {r.k} were late than the whole queue.
+        {' '}Lift is how many times more often the top {r.k} were late than the whole queue. The first table averages all {r.mornings.length} mornings.
       </div>
       <div className="grid-2">
         <RankingTable report={r} />

@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.2.0 — unreleased
+
+The at-risk queue is sized by what a team can handle, and a second model that re-scores open orders
+every morning was tested against a bar fixed beforehand. It missed the bar, so it is published and not
+used.
+
+### Added
+
+- **Capacity on the At-risk page**: "Our team can handle K orders a day" cuts the queue to the K
+  riskiest orders and shows how many were late, precision@K, lift@K and the share of the queue's late
+  orders caught.
+- **Morning snapshots** (`backend/ml/snapshots.py`): what each open order looked like on a given
+  morning, using only events recorded before it. Tests change everything that happened later and check
+  that nothing moves.
+- **In-flight comparison** (`backend/ml/inflight.py`): a model fitted on those snapshots against the
+  checkout score and against a plain sort by due date, on the 30 Mondays from the cutoff to the last
+  purchase. Its bar has five conditions, committed before the comparison was run. It met four: on
+  12 March 2018 it found clearly fewer late orders than the checkout score among orders with 3 or more
+  days left. The queue keeps the checkout score. The result is on the Model page and in
+  `GET /api/v1/ml/model` under `inflight`.
+
+### Changed
+
+- `GET /api/v1/alerts` takes `capacity` (1 to 500, default 100) instead of `limit`. `items` are the
+  `capacity` riskiest orders of the queue, whether or not they pass the model's threshold, and the new
+  `at_capacity` holds the numbers for them. An item's `risk` can now also be `low`. `stats` is
+  unchanged and still describes the threshold, for comparison.
+- `GET /api/v1/alerts/window` also returns `default_capacity`.
+- Training runs the comparison too, which adds about 10 seconds on the full data.
+
+### Upgrading
+
+There is no migration and nothing to reload. On the first start, the comparison is added to the model
+card saved by 1.1; the model and its scores stay as they are. Coming from 1.0, reload the data and
+retrain once, so that the comparison uses the shipping limits too, then restart the API:
+
+```bash
+docker compose exec api sh -c "python -m etl.run && python -m ml.train"
+```
+
+```bash
+docker compose restart api
+```
+
 ## 1.1.0 — 2026-12-09
 
 Turns the dashboard from "how late are we" into "what lateness costs, who causes it, and how honest
