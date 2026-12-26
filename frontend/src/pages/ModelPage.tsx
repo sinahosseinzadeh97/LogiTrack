@@ -3,6 +3,7 @@ import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, 
 import { errorMessage } from '@/api/client'
 import { useModelCard, usePredict } from '@/api/queries'
 import type { ModelCard, PredictInput } from '@/api/types'
+import { InflightComparison } from '@/components/charts/InflightComparison'
 import { RiskBar } from '@/components/shared/Badges'
 import { QueryState } from '@/components/shared/QueryState'
 import { Section } from '@/components/shared/Section'
@@ -158,6 +159,7 @@ export default function ModelPage() {
           <Section title="What the model relies on" subtitle="Permutation importance: how much PR-AUC drops on the test set when a column is shuffled. Red means shuffling it helped.">
             <Importance card={c} />
           </Section>
+          <InflightComparison report={c.inflight} />
           <Section title="What-if" subtitle="Change an order and score it. Starts from typical values of the test period.">
             {canPredict ? <WhatIf card={c} /> : <p className="text-muted">Scoring needs the analyst role. Sign in as analyst@logitrack.dev.</p>}
           </Section>

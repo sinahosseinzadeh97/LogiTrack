@@ -216,6 +216,22 @@ export interface Metrics {
   precision_top_10pct: number
 }
 
+export type Ranking = 'checkout' | 'inflight' | 'due_soonest'
+type RankingSummary = Record<Ranking, { mean_caught: number; mean_precision: number; mean_lift: number; mean_days_left: number }>
+type MorningLifts = Record<`${Ranking}_${'lift' | 'lift_in_time'}`, number | null>
+
+export interface InflightReport {
+  k: number
+  act_days: number
+  features: string[]
+  training: { rows: number; orders: number; mornings: number; from: string; to: string; late_rate: number }
+  mornings: ({ as_of: string; queue: number; late_rate: number } & MorningLifts)[]
+  summary: RankingSummary
+  summary_in_time: RankingSummary
+  checks: { name: string; value: number; bar: number; passed: boolean }[]
+  bar_met: boolean
+}
+
 export interface ModelCard {
   version: string
   trained_at: string
@@ -232,6 +248,7 @@ export interface ModelCard {
   feature_importance: { feature: string; importance: number }[]
   features: string[]
   defaults: Record<string, number | string>
+  inflight: InflightReport
 }
 
 export type PredictInput = Partial<Record<string, number | string>>

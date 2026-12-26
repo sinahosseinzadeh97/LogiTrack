@@ -100,13 +100,13 @@ def test_evaluation_replays_every_monday_on_orders_neither_model_was_trained_on(
 ) -> None:
     train_df, _ = split(orders, CUTOFF)
     pipe = build_pipeline(NUMERIC).fit(as_frame(train_df), train_df["is_late"].astype(bool))
-    _, report = evaluate(orders, pipe, CUTOFF, NUMERIC)
+    report = evaluate(orders, pipe, CUTOFF, NUMERIC)
 
     days = [m["as_of"] for m in report["mornings"]]
     last = orders.loc[orders["is_late"].notna(), "purchase_ts"].max()
     expected = pd.date_range(CUTOFF, last.normalize(), freq="W-MON")
     assert days == [d.date().isoformat() for d in expected]
-    assert report["k"] == K and report["adopted"] == all(c["passed"] for c in report["checks"])
+    assert report["k"] == K and report["bar_met"] == all(c["passed"] for c in report["checks"])
     assert report["training"]["to"] < "2018-01-01"
 
     # One morning against a plain recount of the queue and its late rate.
@@ -122,4 +122,12 @@ def test_evaluation_replays_every_monday_on_orders_neither_model_was_trained_on(
     assert not set(queue["order_id"]) & set(train_df["order_id"])
     morning = report["mornings"][6]
     assert morning["queue"] == len(queue)
-    assert morning["late_rate"] == pytest.approx(queue["is_late"].fillna(True).mean())
+    late = queue["is_late"].fillna(True).astype(bool)
+    assert morning["late_rate"] == pytest.approx(late.mean())
+
+    # Its checkout lift, among all orders and among those with days left to act.
+    scored = queue.assign(late=late, p=pipe.predict_proba(as_frame(queue))[:, 1])
+    in_time = scored[due[scored.index] >= day + pd.Timedelta(days=3)]
+    for key, part in [("checkout_lift", scored), ("checkout_lift_in_time", in_time)]:
+        top = part.sort_values(["p", "order_id"], ascending=[False, True]).head(K)
+        assert morning[key] == pytest.approx(top["late"].mean() / part["late"].mean())

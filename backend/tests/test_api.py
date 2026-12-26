@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -363,3 +364,24 @@ async def test_what_if_prediction_and_model_card(client: AsyncClient) -> None:
         await client.get("/api/v1/ml/model", headers=await auth_headers(client, "viewer"))
     ).json()
     assert card["cutoff"] == "2018-01-01" and "roc_auc" in card["metrics"]
+
+
+async def test_a_model_card_saved_by_version_1_1_gains_the_inflight_comparison(
+    scored: tuple[pd.DataFrame, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import get_settings
+    from ml import model_store
+    from ml.train import main
+
+    _, model = scored
+    monkeypatch.setattr(get_settings(), "MODEL_DIR", tmp_path)
+    old_card = {k: v for k, v in model.card.items() if k != "inflight"}
+    model_store.save(tmp_path, model.pipeline, old_card)
+
+    main(["--if-missing"])
+    upgraded = model_store.load(tmp_path)[1]
+    # Same model, same cutoff; the comparison read from the database matches the one in memory.
+    assert {k: v for k, v in upgraded.items() if k != "inflight"} == old_card
+    assert upgraded["inflight"]["checks"] == [
+        c | {"value": pytest.approx(c["value"])} for c in model.card["inflight"]["checks"]
+    ]

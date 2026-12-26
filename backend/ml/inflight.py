@@ -15,6 +15,10 @@ the at-risk queue only if every one of these holds:
      On pre-cutoff data that sort, which needs no model, already met 1 and 2;
   4. 1 and 2 also hold among orders with at least ACT_DAYS days left, so the gain is
      not only orders due today or tomorrow, when it is too late to do much.
+
+Decision on the full dataset, 2026-12-26: not adopted. 1, 2 and 3 held; 4 did not, because
+of one morning in the March 2018 backlog. The queue keeps the checkout score, so the
+in-flight model is fitted for this comparison only and is never saved or served.
 """
 
 from __future__ import annotations
@@ -126,7 +130,7 @@ def _summary(rows: pd.DataFrame) -> dict[str, dict[str, float]]:
 
 def evaluate(
     orders: pd.DataFrame, checkout: Pipeline, cutoff: pd.Timestamp, numeric: list[str]
-) -> tuple[HistGradientBoostingClassifier, dict[str, Any]]:
+) -> dict[str, Any]:
     """Fit on mornings before the cutoff, replay the ones after it, and apply the bar."""
     train = training_rows(orders, cutoff, numeric)
     model = fit(train)
@@ -139,10 +143,17 @@ def evaluate(
     rows = score(model, _replay(scored, mondays(cutoff, last)))
     rows = rows.assign(due_soonest=-rows["days_to_promise"])
 
-    lifts = {name: top_k(rows, col)["lift"] for name, col in RANKINGS.items()}
+    in_time = rows[rows["days_to_promise"] >= ACT_DAYS]
+    lifts = pd.DataFrame(
+        {
+            f"{name}_{suffix}": top_k(part, col)["lift"]
+            for suffix, part in [("lift", rows), ("lift_in_time", in_time)]
+            for name, col in RANKINGS.items()
+        }
+    )
     by_day = rows.groupby("as_of")["late"].agg(["size", "mean"])
     checks = check_bar(rows)
-    report = {
+    return {
         "k": K,
         "act_days": ACT_DAYS,
         "features": SNAPSHOT_FEATURES,
@@ -160,13 +171,12 @@ def evaluate(
                 "queue": int(q["size"]),
                 "late_rate": float(q["mean"]),
                 # Lift is undefined on a morning whose whole queue arrived on time.
-                **{f"{n}_lift": float(v[day]) if q["mean"] else None for n, v in lifts.items()},
+                **{n: None if pd.isna(v) else float(v) for n, v in lifts.loc[day].items()},
             }
             for day, q in by_day.iterrows()
         ],
         "summary": _summary(rows),
-        "summary_in_time": _summary(rows[rows["days_to_promise"] >= ACT_DAYS]),
+        "summary_in_time": _summary(in_time),
         "checks": checks,
-        "adopted": all(c["passed"] for c in checks),
+        "bar_met": all(c["passed"] for c in checks),
     }
-    return model, report
