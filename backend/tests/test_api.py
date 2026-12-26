@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -327,22 +328,40 @@ def _expected_queue(orders: pd.DataFrame, as_of: date, threshold: float) -> pd.D
     )
 
 
+@pytest.mark.parametrize("as_of", [date(2018, 2, 15), date(2018, 4, 2)])
 async def test_backtest_matches_an_independent_recount(
-    client: AsyncClient, scored: tuple[pd.DataFrame, object]
+    client: AsyncClient, scored: tuple[pd.DataFrame, object], as_of: date
 ) -> None:
     orders, model = scored
     headers = await auth_headers(client, "viewer")
     window = (await client.get("/api/v1/alerts/window", headers=headers)).json()
-    assert window["cutoff"] == "2018-01-01"
+    assert window["cutoff"] == "2018-01-01" and window["default_capacity"] == 100
 
-    as_of = date(2018, 2, 15)
-    body = (await client.get(f"/api/v1/alerts?as_of={as_of}&limit=500", headers=headers)).json()
     queue = _expected_queue(orders, as_of, model.threshold)
-    stats = body["stats"]
-    assert stats["in_transit"] == len(queue)
-    assert stats["flagged"] == int(queue["flagged"].sum())
-    assert stats["flagged_late"] == int((queue["flagged"] & queue["missed"]).sum())
-    assert {i["order_id"] for i in body["items"]} == set(queue.loc[queue["flagged"], "order_id"])
+    ranked = queue.sort_values(["delay_probability", "order_id"], ascending=[False, True])
+    assert 40 < len(queue) < 100
+    # A handful, about half, and the default, which is more than this small queue holds.
+    for k in (7, 40, 100):
+        url = f"/api/v1/alerts?as_of={as_of}" + (f"&capacity={k}" if k != 100 else "")
+        body = (await client.get(url, headers=headers)).json()
+        stats, team, top = body["stats"], body["at_capacity"], ranked.head(k)
+        assert stats["in_transit"] == len(queue)
+        assert stats["flagged"] == int(queue["flagged"].sum())
+        assert stats["flagged_late"] == int((queue["flagged"] & queue["missed"]).sum())
+
+        assert [i["order_id"] for i in body["items"]] == top["order_id"].tolist()
+        assert team["capacity"] == k and team["checked"] == min(k, len(queue))
+        assert team["late_caught"] == int(top["missed"].sum())
+        assert team["precision"] == pytest.approx(top["missed"].mean())
+        assert team["lift"] == pytest.approx(top["missed"].mean() / queue["missed"].mean())
+        assert team["recall"] == pytest.approx(top["missed"].sum() / queue["missed"].sum())
+
+
+async def test_capacity_must_be_a_sensible_number_of_orders(client: AsyncClient) -> None:
+    headers = await auth_headers(client, "viewer")
+    for bad in ("0", "501", "many"):
+        url = f"/api/v1/alerts?as_of=2018-02-15&capacity={bad}"
+        assert (await client.get(url, headers=headers)).status_code == 422
 
 
 async def test_backtest_refuses_dates_inside_the_training_window(client: AsyncClient) -> None:
@@ -363,3 +382,24 @@ async def test_what_if_prediction_and_model_card(client: AsyncClient) -> None:
         await client.get("/api/v1/ml/model", headers=await auth_headers(client, "viewer"))
     ).json()
     assert card["cutoff"] == "2018-01-01" and "roc_auc" in card["metrics"]
+
+
+async def test_a_model_card_saved_by_version_1_1_gains_the_inflight_comparison(
+    scored: tuple[pd.DataFrame, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import get_settings
+    from ml import model_store
+    from ml.train import main
+
+    _, model = scored
+    monkeypatch.setattr(get_settings(), "MODEL_DIR", tmp_path)
+    old_card = {k: v for k, v in model.card.items() if k != "inflight"}
+    model_store.save(tmp_path, model.pipeline, old_card)
+
+    main(["--if-missing"])
+    upgraded = model_store.load(tmp_path)[1]
+    # Same model, same cutoff; the comparison read from the database matches the one in memory.
+    assert {k: v for k, v in upgraded.items() if k != "inflight"} == old_card
+    assert upgraded["inflight"]["checks"] == [
+        c | {"value": pytest.approx(c["value"])} for c in model.card["inflight"]["checks"]
+    ]

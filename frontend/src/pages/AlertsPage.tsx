@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useBacktest, useBacktestWindow } from '@/api/queries'
 import type { BacktestItem } from '@/api/types'
@@ -6,6 +7,7 @@ import { KPICard } from '@/components/shared/KPICard'
 import { QueryState } from '@/components/shared/QueryState'
 import { Section } from '@/components/shared/Section'
 import { ShipmentDrawer } from '@/components/shipments/ShipmentDrawer'
+import { MAX_CAPACITY, parseCapacity } from '@/lib/capacity'
 import { count, lift, pct, shortDate, shortId, titleCase } from '@/lib/format'
 
 // Days worth replaying: the March 2018 backlog and the May 2018 truckers' strike.
@@ -48,9 +50,14 @@ export default function AlertsPage() {
   const range = useBacktestWindow()
   const [picked, setPicked] = useState<string>()
   const asOf = picked ?? range.data?.default_as_of
-  const backtest = useBacktest(asOf)
+  // Kept as typed, so the box can be cleared; the last good answer stays up meanwhile.
+  const [typed, setTyped] = useState<string>()
+  const capacity = typed === undefined ? range.data?.default_capacity : parseCapacity(typed)
+  const invalid = typed !== undefined && capacity === undefined
+  const backtest = useBacktest(asOf, capacity)
   const [selected, setSelected] = useState<string | null>(null)
   const s = backtest.data?.stats
+  const top = backtest.data?.at_capacity
   const threshold = range.data?.threshold ?? 0.5
 
   return (
@@ -58,8 +65,10 @@ export default function AlertsPage() {
       <div className="callout">
         The model was trained only on orders bought before <strong>{shortDate(range.data?.cutoff)}</strong>.
         Pick any later day to see the queue an operations team would have had that morning: orders
-        in transit and not yet due, ranked by the late-delivery risk the model gave them at checkout.
-        We know how each one ended, so the numbers below are what the alerts would really have achieved.
+        in transit and not yet due, ranked by the late-delivery risk the model gave them at checkout and cut to
+        the number your team can handle. We know how each one ended, so the numbers below are what the queue would
+        really have achieved. Re-scoring it every morning was tested too:{' '}
+        <Link to="/model" className="text-blue">see the result</Link>.
       </div>
 
       <QueryState isLoading={range.isLoading} error={range.error} loading={<div className="skeleton" style={{ height: 44 }} />}>
@@ -69,28 +78,48 @@ export default function AlertsPage() {
             <input className="input" type="date" value={asOf ?? ''} min={range.data?.min_date} max={range.data?.max_date}
               onChange={(e) => e.target.value && setPicked(e.target.value)} />
           </label>
+          <label className="field">
+            <span>Our team can handle (orders a day)</span>
+            <input className="input" type="number" min={1} max={MAX_CAPACITY} step={1}
+              value={typed ?? range.data?.default_capacity ?? ''} onChange={(e) => setTyped(e.target.value)}
+              aria-invalid={invalid} aria-describedby={invalid ? 'capacity-note' : undefined} />
+          </label>
           {INTERESTING_DAYS.map((d) => (
             <button key={d.date} className={`btn btn-sm ${asOf === d.date ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setPicked(d.date)}>
               {d.label}
             </button>
           ))}
         </div>
+        {invalid && (
+          <p id="capacity-note" role="alert" className="text-warn" style={{ fontSize: '0.8rem' }}>
+            Enter a whole number of orders from 1 to {MAX_CAPACITY}.
+          </p>
+        )}
       </QueryState>
 
       <div className="grid-kpi">
         <KPICard loading={backtest.isLoading} title="In transit" value={s?.in_transit} decimals={0} tone="blue"
           hint={s ? `${count(s.overdue)} more were already overdue` : undefined} />
-        <KPICard loading={backtest.isLoading} title="Flagged" value={s?.flagged} decimals={0} tone="warn"
-          hint={s ? `${pct(s.in_transit ? s.flagged / s.in_transit : null)} of the queue, P(late) ≥ ${pct(threshold, 0)}` : undefined} />
-        <KPICard loading={backtest.isLoading} title="Flagged that were late" value={s?.precision == null ? null : s.precision * 100}
-          suffix="%" tone="danger" hint={s ? `${lift(s.precision, s.base_rate)} the ${pct(s.base_rate)} rate of the whole queue` : undefined} />
-        <KPICard loading={backtest.isLoading} title="Late orders caught" value={s?.recall == null ? null : s.recall * 100}
-          suffix="%" tone="green" hint="Share of the queue’s late orders that were flagged" />
+        <KPICard loading={backtest.isLoading} title="Late orders caught" value={top?.late_caught} decimals={0} tone="green"
+          hint={top ? `Among the ${count(top.checked)} checked; ${pct(top.recall)} of the queue’s late orders` : undefined} />
+        <KPICard loading={backtest.isLoading} title={`Precision@${top?.capacity ?? 'K'}`} value={top?.precision == null ? null : top.precision * 100}
+          suffix="%" tone="danger" hint="Share of the checked orders that were late" />
+        <KPICard loading={backtest.isLoading} title={`Lift@${top?.capacity ?? 'K'}`} value={top?.lift} suffix="×" tone="warn"
+          hint={s ? `Against the ${pct(s.base_rate)} late rate of the whole queue` : undefined} />
       </div>
 
-      <Section title={`Flagged orders on ${shortDate(asOf)}`} subtitle="Highest risk first. Click a row for the full order and the features the model saw.">
+      {s && (
+        <p className="text-muted" style={{ fontSize: '0.8rem' }}>
+          For comparison, the model’s own cut-off (P(late) ≥ {pct(threshold, 0)}, chosen for the best F1) ignores capacity:
+          it flags {count(s.flagged)} orders that morning, {pct(s.precision)} of them late ({lift(s.precision, s.base_rate)} the
+          queue’s rate), and catches {pct(s.recall)} of the late ones.
+        </p>
+      )}
+
+      <Section title={`The ${count(top?.checked)} riskiest orders on ${shortDate(backtest.data?.as_of)}`}
+        subtitle="Highest risk first. Click a row for the full order and the features the model saw.">
         <QueryState isLoading={backtest.isLoading} error={backtest.error} isEmpty={!backtest.data?.items.length}
-          emptyTitle="No orders were flagged that day">
+          emptyTitle="No orders were in transit that day">
           <QueueTable items={backtest.data?.items ?? []} threshold={threshold} onSelect={setSelected} />
         </QueryState>
       </Section>

@@ -4,6 +4,10 @@ For an as-of date D, the queue is every order that was bought before D, not
 yet delivered, and not yet due. The model's score for each order only used
 information from before its purchase, and we already know how each one
 ended, so the response shows exactly how useful the alerts would have been.
+
+The queue is sized by capacity: the K riskiest orders, for a team that can handle K a
+day. The model's own F1 threshold is reported next to it for comparison only; it flags
+hundreds of orders on a bad morning and few on a quiet one, whatever the team can do.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from app.auth.service import ViewerUser
 from app.routers.common import Session, rows, start_of
 from app.routers.ml import LoadedModel, Model
 from app.schemas import BacktestResponse, BacktestWindow
+from ml.inflight import K as DEFAULT_CAPACITY
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["alerts"])
 
@@ -51,6 +56,7 @@ async def window(_: ViewerUser, db: Session, model: Model) -> dict:
         "max_date": last,
         "default_as_of": min(cutoff + DEFAULT_OFFSET, last),
         "threshold": model.threshold,
+        "default_capacity": DEFAULT_CAPACITY,
     }
 
 
@@ -60,7 +66,9 @@ async def backtest(
     db: Session,
     model: Model,
     as_of: Annotated[date, Query(description="Replay the queue as of this morning")],
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    capacity: Annotated[
+        int, Query(ge=1, le=500, description="Orders the team can handle in a day")
+    ] = DEFAULT_CAPACITY,
 ) -> dict:
     cutoff = _cutoff(model)
     if as_of < cutoff:
@@ -73,7 +81,7 @@ async def backtest(
         "cutoff": start_of(cutoff),
         "cutoff_date": cutoff,
         "threshold": model.threshold,
-        "limit": limit,
+        "capacity": capacity,
     }
     # "Late" includes orders never delivered: they missed their promise too.
     [counts] = await rows(
@@ -99,13 +107,14 @@ async def backtest(
         SELECT order_id, seller_id, customer_state, category, purchase_ts, estimated_delivery,
                estimated_delivery - :as_of_date AS days_to_promise,
                delay_probability,
-               CASE WHEN delay_probability >= {HIGH_RISK} THEN 'high' ELSE 'medium' END AS risk,
+               CASE WHEN delay_probability >= {HIGH_RISK} THEN 'high'
+                    WHEN delay_probability >= :threshold THEN 'medium' ELSE 'low' END AS risk,
                CASE WHEN is_late IS NULL THEN 'not_delivered'
                     WHEN is_late THEN 'late' ELSE 'on_time' END AS outcome,
                delay_days
         FROM shipments
-        WHERE {IN_QUEUE} AND estimated_delivery >= :as_of_date AND delay_probability >= :threshold
-        ORDER BY delay_probability DESC, order_id LIMIT :limit""",
+        WHERE {IN_QUEUE} AND estimated_delivery >= :as_of_date
+        ORDER BY delay_probability DESC, order_id LIMIT :capacity""",
         params,
     )
 
@@ -119,4 +128,20 @@ async def backtest(
         "recall": counts["flagged_late"] / counts["late"] if counts["late"] else None,
         "base_rate": counts["late"] / in_transit if in_transit else None,
     }
-    return {"as_of": as_of, "threshold": model.threshold, "stats": stats, "items": items}
+    caught = sum(item["outcome"] != "on_time" for item in items)
+    precision = caught / len(items) if items else None
+    at_capacity = {
+        "capacity": capacity,
+        "checked": len(items),
+        "late_caught": caught,
+        "precision": precision,
+        "lift": precision / stats["base_rate"] if stats["base_rate"] else None,
+        "recall": caught / counts["late"] if counts["late"] else None,
+    }
+    return {
+        "as_of": as_of,
+        "threshold": model.threshold,
+        "at_capacity": at_capacity,
+        "stats": stats,
+        "items": items,
+    }

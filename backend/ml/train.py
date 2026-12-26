@@ -9,6 +9,9 @@ The feature set is chosen by rolling-origin CV and the decision threshold on
 the last 15% of the training window (by time); the test set is scored once,
 at the end. Afterwards every order is scored and the score is written to
 ``shipments.delay_probability`` for the dashboard.
+
+The model card also carries the comparison in ``ml.inflight``: would the at-risk queue be
+better if open orders were re-scored every morning?
 """
 
 from __future__ import annotations
@@ -27,8 +30,9 @@ from sklearn.pipeline import Pipeline
 from sqlalchemy import Engine, create_engine, text
 
 from app.config import get_settings
-from ml import model_store
-from ml.features import CATEGORICAL, FEATURE_SETS, FEATURES, as_frame, build_pipeline
+from ml import inflight, model_store
+from ml.features import CATEGORICAL, FEATURE_SETS, FEATURES, as_frame, build_pipeline, split
+from ml.snapshots import EVENTS
 
 logger = logging.getLogger("ml.train")
 
@@ -37,14 +41,6 @@ VALIDATION_SHARE = 0.15
 TOP_SHARE = 0.10  # "if ops can only check 10% of orders, how many of those are late?"
 IMPORTANCE_SAMPLE = 8_000
 CV_FOLD_MONTHS = [8, 6, 4, 2]  # fold cutoffs, in months before the final cutoff
-
-
-def split(df: pd.DataFrame, cutoff: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
-    labelled = df[df["is_late"].notna()].sort_values(["purchase_ts", "order_id"], kind="stable")
-    promised = pd.to_datetime(labelled["estimated_delivery"])
-    train = labelled[(labelled["purchase_ts"] < cutoff) & (promised < cutoff)]
-    test = labelled[labelled["purchase_ts"] >= cutoff]
-    return train, test
 
 
 def select_feature_set(
@@ -195,6 +191,7 @@ def train(df: pd.DataFrame, cutoff: pd.Timestamp) -> tuple[Pipeline, dict[str, A
         "feature_importance": importance(pipe, x_test, y_test, used),
         "features": used,
         "defaults": defaults(test_df, numeric),
+        "inflight": inflight.evaluate(df, pipe, cutoff, numeric),
     }
     return pipe, card
 
@@ -237,14 +234,19 @@ def main(argv: list[str] | None = None) -> None:
     engine = create_engine(settings.sync_database_url)
     # Fixed row order keeps training reproducible: the early-stopping split is positional.
     query = "SELECT * FROM shipments ORDER BY order_id"
-    df = pd.read_sql(query, engine, parse_dates=["purchase_ts", "delivered_ts"])
+    df = pd.read_sql(query, engine, parse_dates=["purchase_ts", *EVENTS])
 
     if args.if_missing and model_store.exists(settings.MODEL_DIR):
+        logger.info("model already exists in %s; skipping training", settings.MODEL_DIR)
+        pipe, card = model_store.load(settings.MODEL_DIR)
         if df["delay_probability"].isna().all():
             logger.info("reusing the saved model to score freshly loaded orders")
-            write_scores(engine, df, model_store.load(settings.MODEL_DIR)[0])
-        else:
-            logger.info("model already exists in %s; skipping training", settings.MODEL_DIR)
+            write_scores(engine, df, pipe)
+        if "inflight" not in card:  # saved by version 1.1
+            logger.info("adding the in-flight comparison to the saved model card")
+            numeric = FEATURE_SETS[card["feature_set"]]
+            report = inflight.evaluate(df, pipe, pd.Timestamp(card["cutoff"]), numeric)
+            model_store.save(settings.MODEL_DIR, pipe, {**card, "inflight": report})
         return
 
     pipe, card = train(df, pd.Timestamp(args.cutoff))

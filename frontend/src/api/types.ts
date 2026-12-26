@@ -170,6 +170,7 @@ export interface BacktestWindow {
   max_date: string
   default_as_of: string
   threshold: number
+  default_capacity: number
 }
 
 export type Outcome = 'late' | 'on_time' | 'not_delivered'
@@ -183,7 +184,7 @@ export interface BacktestItem {
   estimated_delivery: string
   days_to_promise: number
   delay_probability: number
-  risk: 'high' | 'medium'
+  risk: 'high' | 'medium' | 'low'
   outcome: Outcome
   delay_days: number | null
 }
@@ -198,9 +199,20 @@ export interface BacktestStats {
   base_rate: number | null
 }
 
+/** What a team that handles `capacity` orders a day finds in the riskiest ones. */
+export interface CapacityStats {
+  capacity: number
+  checked: number
+  late_caught: number
+  precision: number | null
+  lift: number | null
+  recall: number | null
+}
+
 export interface Backtest {
   as_of: string
   threshold: number
+  at_capacity: CapacityStats
   stats: BacktestStats
   items: BacktestItem[]
 }
@@ -214,6 +226,22 @@ export interface Metrics {
   f1: number
   alert_rate: number
   precision_top_10pct: number
+}
+
+export type Ranking = 'checkout' | 'inflight' | 'due_soonest'
+type RankingSummary = Record<Ranking, { mean_caught: number; mean_precision: number; mean_lift: number; mean_days_left: number }>
+type MorningLifts = Record<`${Ranking}_${'lift' | 'lift_in_time'}`, number | null>
+
+export interface InflightReport {
+  k: number
+  act_days: number
+  features: string[]
+  training: { rows: number; orders: number; mornings: number; from: string; to: string; late_rate: number }
+  mornings: ({ as_of: string; queue: number; late_rate: number } & MorningLifts)[]
+  summary: RankingSummary
+  summary_in_time: RankingSummary
+  checks: { name: string; value: number; bar: number; passed: boolean }[]
+  bar_met: boolean
 }
 
 export interface ModelCard {
@@ -232,6 +260,7 @@ export interface ModelCard {
   feature_importance: { feature: string; importance: number }[]
   features: string[]
   defaults: Record<string, number | string>
+  inflight: InflightReport
 }
 
 export type PredictInput = Partial<Record<string, number | string>>

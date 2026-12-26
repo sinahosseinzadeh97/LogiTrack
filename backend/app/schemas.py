@@ -171,6 +171,7 @@ class BacktestWindow(BaseModel):
     max_date: date
     default_as_of: date
     threshold: float
+    default_capacity: int
 
 
 Outcome = Literal["late", "on_time", "not_delivered"]
@@ -185,12 +186,25 @@ class BacktestItem(BaseModel):
     estimated_delivery: date
     days_to_promise: int
     delay_probability: float
-    risk: Literal["high", "medium"]
+    risk: Literal["high", "medium", "low"]
     outcome: Outcome
     delay_days: int | None
 
 
+class CapacityStats(BaseModel):
+    """What a team that handles ``capacity`` orders a day finds in the riskiest ones."""
+
+    capacity: int
+    checked: int = Field(description="Orders taken; fewer than capacity if the queue is shorter")
+    late_caught: int = Field(description="Of those, how many turned out late or never arrived")
+    precision: float | None = Field(description="precision@K: late_caught / checked")
+    lift: float | None = Field(description="lift@K: precision / late share of the whole queue")
+    recall: float | None = Field(description="Share of the queue's late orders that were caught")
+
+
 class BacktestStats(BaseModel):
+    """The whole queue, and the F1 threshold as a comparison."""
+
     in_transit: int = Field(
         description="Bought, not yet delivered and not yet due on the as-of date"
     )
@@ -207,8 +221,9 @@ class BacktestStats(BaseModel):
 class BacktestResponse(BaseModel):
     as_of: date
     threshold: float
+    at_capacity: CapacityStats
     stats: BacktestStats
-    items: list[BacktestItem]
+    items: list[BacktestItem] = Field(description="The checked orders, riskiest first")
 
 
 class PredictRequest(BaseModel):

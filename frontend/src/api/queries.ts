@@ -86,11 +86,11 @@ export const exportShipments = (query: ShipmentQuery) =>
 export const useBacktestWindow = () =>
   useQuery({ queryKey: ['alerts', 'window'], queryFn: () => get<BacktestWindow>('/api/v1/alerts/window'), ...STATIC })
 
-export const useBacktest = (asOf: string | undefined) =>
+export const useBacktest = (asOf: string | undefined, capacity: number | undefined) =>
   useQuery({
-    queryKey: ['alerts', asOf],
-    queryFn: () => get<Backtest>('/api/v1/alerts', { as_of: asOf, limit: 200 }),
-    enabled: !!asOf,
+    queryKey: ['alerts', asOf, capacity],
+    queryFn: () => get<Backtest>('/api/v1/alerts', { as_of: asOf, capacity }),
+    enabled: !!asOf && !!capacity,
     placeholderData: keepPreviousData,
     ...STATIC,
   })
