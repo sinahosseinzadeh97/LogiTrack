@@ -683,7 +683,7 @@ padded the promise is:
 - The seller's shipping limit loaded by the ETL (migration `0002`), and a count of orders whose
   timestamps run backwards.
 
-**What v1.2 adds** (unreleased)
+**What v1.2 added** ([release notes](https://github.com/sinahosseinzadeh97/LogiTrack/releases/tag/v1.2.0))
 
 - The At-risk queue is sized by capacity, "our team can handle K orders a day", with precision@K, lift@K
   and late orders caught, instead of by the F1 threshold.

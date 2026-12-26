@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — unreleased
+## 1.2.0 — 2026-12-26
 
 The at-risk queue is sized by what a team can handle, and a second model that re-scores open orders
 every morning was tested against a bar fixed beforehand. It missed the bar, so it is published and not
