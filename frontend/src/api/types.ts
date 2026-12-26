@@ -170,6 +170,7 @@ export interface BacktestWindow {
   max_date: string
   default_as_of: string
   threshold: number
+  default_capacity: number
 }
 
 export type Outcome = 'late' | 'on_time' | 'not_delivered'
@@ -183,7 +184,7 @@ export interface BacktestItem {
   estimated_delivery: string
   days_to_promise: number
   delay_probability: number
-  risk: 'high' | 'medium'
+  risk: 'high' | 'medium' | 'low'
   outcome: Outcome
   delay_days: number | null
 }
@@ -198,9 +199,20 @@ export interface BacktestStats {
   base_rate: number | null
 }
 
+/** What a team that handles `capacity` orders a day finds in the riskiest ones. */
+export interface CapacityStats {
+  capacity: number
+  checked: number
+  late_caught: number
+  precision: number | null
+  lift: number | null
+  recall: number | null
+}
+
 export interface Backtest {
   as_of: string
   threshold: number
+  at_capacity: CapacityStats
   stats: BacktestStats
   items: BacktestItem[]
 }

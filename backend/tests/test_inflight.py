@@ -16,7 +16,8 @@ CUTOFF = pd.Timestamp("2018-01-01")
 
 @pytest.fixture(scope="module")
 def orders() -> pd.DataFrame:
-    return add_point_in_time_features(build_orders(make_raw()))
+    # Enough orders for a morning's queue to be longer than K; otherwise every lift is 1.
+    return add_point_in_time_features(build_orders(make_raw(8_000)))
 
 
 def _morning(day: str, late: list[int], **scores: list[float]) -> pd.DataFrame:
@@ -129,5 +130,6 @@ def test_evaluation_replays_every_monday_on_orders_neither_model_was_trained_on(
     scored = queue.assign(late=late, p=pipe.predict_proba(as_frame(queue))[:, 1])
     in_time = scored[due[scored.index] >= day + pd.Timedelta(days=3)]
     for key, part in [("checkout_lift", scored), ("checkout_lift_in_time", in_time)]:
+        assert len(part) > K
         top = part.sort_values(["p", "order_id"], ascending=[False, True]).head(K)
         assert morning[key] == pytest.approx(top["late"].mean() / part["late"].mean())
