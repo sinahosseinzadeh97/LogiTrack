@@ -213,3 +213,9 @@ def test_rolling_checkout_scores_only_learn_from_labels_known_at_the_refit(
     pd.testing.assert_series_equal(scores[early], again[early])
     # November's model did see some of those flipped labels, so the test has teeth.
     assert not np.allclose(scores[in_range & ~early], again[in_range & ~early])
+
+
+def test_orders_bought_before_there_is_enough_history_get_no_score(orders: pd.DataFrame) -> None:
+    first = orders["purchase_ts"].min().normalize()
+    scores = rolling_checkout_scores(orders, first, first + 31 * DAY, ["promised_days"])
+    assert scores.isna().all()

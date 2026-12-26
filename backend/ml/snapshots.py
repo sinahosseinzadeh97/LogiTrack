@@ -37,6 +37,7 @@ LANE = ["seller_state", "customer_state"]
 LOOKBACK = pd.Timedelta(days=60)  # ignore orders stuck "in transit" for longer than this
 LANE_WINDOW = pd.Timedelta(days=90)
 LANE_MIN_ORDERS = 20  # below this, a lane's median is noise: use the network's
+MIN_REFIT_ORDERS = 200  # too few labels to learn from: orders of that month get no score
 
 SNAPSHOT_FEATURES = [
     "age_days",
@@ -126,8 +127,8 @@ def rolling_checkout_scores(
         until = min(refit + pd.DateOffset(months=1), end)
         fit, _ = split(orders, refit)
         batch = orders[has_items & orders["purchase_ts"].between(refit, until, inclusive="left")]
-        pipe = build_pipeline(numeric).fit(as_frame(fit), fit["is_late"].astype(bool))
-        if len(batch):
+        if len(fit) >= MIN_REFIT_ORDERS and len(batch):
+            pipe = build_pipeline(numeric).fit(as_frame(fit), fit["is_late"].astype(bool))
             scores[batch.index] = pipe.predict_proba(as_frame(batch))[:, 1]
         refit = until
     return scores
