@@ -85,3 +85,12 @@ def as_frame(rows: pd.DataFrame) -> pd.DataFrame:
     for col in NUMERIC:
         out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
     return out
+
+
+def split(df: pd.DataFrame, cutoff: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(train, test) around the cutoff; every training label was knowable at the cutoff."""
+    labelled = df[df["is_late"].notna()].sort_values(["purchase_ts", "order_id"], kind="stable")
+    promised = pd.to_datetime(labelled["estimated_delivery"])
+    train = labelled[(labelled["purchase_ts"] < cutoff) & (promised < cutoff)]
+    test = labelled[labelled["purchase_ts"] >= cutoff]
+    return train, test

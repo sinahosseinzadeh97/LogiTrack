@@ -28,7 +28,7 @@ from sqlalchemy import Engine, create_engine, text
 
 from app.config import get_settings
 from ml import model_store
-from ml.features import CATEGORICAL, FEATURE_SETS, FEATURES, as_frame, build_pipeline
+from ml.features import CATEGORICAL, FEATURE_SETS, FEATURES, as_frame, build_pipeline, split
 
 logger = logging.getLogger("ml.train")
 
@@ -37,14 +37,6 @@ VALIDATION_SHARE = 0.15
 TOP_SHARE = 0.10  # "if ops can only check 10% of orders, how many of those are late?"
 IMPORTANCE_SAMPLE = 8_000
 CV_FOLD_MONTHS = [8, 6, 4, 2]  # fold cutoffs, in months before the final cutoff
-
-
-def split(df: pd.DataFrame, cutoff: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
-    labelled = df[df["is_late"].notna()].sort_values(["purchase_ts", "order_id"], kind="stable")
-    promised = pd.to_datetime(labelled["estimated_delivery"])
-    train = labelled[(labelled["purchase_ts"] < cutoff) & (promised < cutoff)]
-    test = labelled[labelled["purchase_ts"] >= cutoff]
-    return train, test
 
 
 def select_feature_set(
